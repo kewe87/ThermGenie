@@ -1292,3 +1292,16 @@ async def test_a_silent_sensor_and_a_dead_device_are_faults(hass, radio, freezer
     await hass.async_block_till_done()
     kinds = [f["kind"] for f in hass.states.get(ENTITY).attributes["faults"]]
     assert "sensor" in kinds and "device" in kinds
+
+
+async def test_a_device_away_for_a_moment_is_no_fault(hass, radio, freezer):
+    devices(hass)
+    await setup(hass)
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    hass.states.async_set(KU, "unavailable")
+    await hass.async_block_till_done()
+    await _cycle(hass, freezer, minutes=1)
+    assert hass.states.get(ENTITY).attributes["faults"] == []
+    hass.states.async_set(SENSOR, "21.0")
+    await _cycle(hass, freezer, minutes=5)
+    assert [f["kind"] for f in hass.states.get(ENTITY).attributes["faults"]] == ["device"]

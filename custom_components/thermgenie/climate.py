@@ -47,6 +47,7 @@ from .const import (
     AIRING_FREE,
     SENSOR_SELECT_SUFFIX,
     HOLD_WAIT_SEC,
+    DEVICE_DOWN_FAULT_SEC,
     RESEND_FAULT,
     RESEND_SEC,
     KNOB_FAR,
@@ -746,9 +747,12 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         found: list[dict[str, Any]] = []
         if self._sensor_stale:
             found.append({"kind": "sensor"})
+        now = dt_util.utcnow()
         for device in self._devices:
             if self._device_state(device) is None:
-                found.append({"kind": "device", "device": self.device_name(device)})
+                state = self.hass.states.get(device.entity_id)
+                if state is None or (now - state.last_changed).total_seconds() >= DEVICE_DOWN_FAULT_SEC:
+                    found.append({"kind": "device", "device": self.device_name(device)})
             elif device.resent >= RESEND_FAULT:
                 found.append({"kind": "command", "device": self.device_name(device)})
         for entity_id in self.valves.stuck:

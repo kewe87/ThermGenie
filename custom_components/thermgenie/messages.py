@@ -46,6 +46,7 @@ _TEXTS: dict[str, tuple[str, str]] = {
     "why_window": ("Fenster offen", "window open"),
     "feel_reason": ("Antwort von eben zählt nicht dauerhaft: {reason}.", "The last answer does not count for later: {reason}."),
     "feel_knob": ("Am Thermostat gedreht, gilt als {feeling}.", "Turned at the thermostat, counts as {feeling}."),
+    "device_deaf": ("{device} nimmt seit mehreren Versuchen keine Befehle an. Funkverbindung oder Batterie prüfen.", "{device} has not taken its commands for several tries. Check the radio link or the battery."),
     "device_held": ("{device} wurde am Gerät verstellt und wird zurückgesetzt.", "{device} was changed at the device and is being set back."),
     "guard_log": ("Hitzeschutz: {felt} gefühlt, im Eco-Preset gestartet (Ziel {target}).", "Heat guard: felt {felt}, started on the eco preset (target {target})."),
     "guard_title": ("Klima automatisch gestartet", "Air conditioner started automatically"),

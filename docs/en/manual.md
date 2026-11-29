@@ -521,6 +521,10 @@ the limit or the waiting time. In a room with a heating lock, an open valve trig
 | **Outdoor sensor** silent for 12 hours | A warm-day block is lifted until it reports again. |
 | **One device** cannot be reached | The others keep running. When it returns, it is brought in line at once. |
 | **A command** fails | It is repeated in the next cycle. |
+| **A command** gets lost (the device never reports the new setpoint back) | It is sent again after three minutes. After three tries without an answer the device counts as *does not take commands*. |
+| **An answer** in Thermal Wellbeing while the room sensor is silent | It acts for today but is not learned for later (exception *Room sensor failed*). |
+
+Every fault (room sensor failed, device not reachable, device does not take commands, valve does not close) turns on the binary sensor *Fault*, attribute `faults` with the list. The card shows it in red on the tile ("Attention: …") and as a box in the popup. For your own warnings an automation on *Fault* is enough.
 | **Home Assistant** restarts | Mode, presets, I part and routines switched off stay. A running measurement of the optimization is lost. |
 
 ## 8. Entities and services
@@ -540,6 +544,7 @@ assistant.
 | --- | --- | --- |
 | Blocked by | None, window or warm days | |
 | Setpoint *device* | Last command; attributes: offset, brake, I store | Per device |
+| Fault | On/off; attribute `faults` with all faults | |
 | Room sensor failed | On/off | |
 | Frost protection active | On/off | Heating lock |
 | Valve does not close | On/off | Valve sensor |

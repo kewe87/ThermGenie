@@ -952,6 +952,9 @@
       }
     },
     "binary_sensor": {
+      "fault": {
+        "name": "Störung"
+      },
       "sensor_stale": {
         "name": "Raumfühler ausgefallen"
       },

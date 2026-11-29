@@ -9,6 +9,10 @@ const TEXT = {
     window: "Window open",
     outdoor: "Warm outside",
     stale: "Room sensor silent",
+    attention: "Attention", faultTitle: "Fault: the room is not regulated as it should",
+    fault_sensor: "Room sensor failed", fault_device: "{device} not reachable", fault_command: "{device} does not take commands",
+    fault_valve: "Valve {device} does not close", fault_room: "A valve is open although it is not heating",
+    faultHint: "Until this is fixed the room may get too cold or too warm.", r_sensor: "Room sensor failed",
     reported: "Last sensor report",
     deviceDown: "not reachable", room: "Room", target: "Target", now: "now",
     humidity: "Humidity", humidex: "Humidex", dewPoint: "Dew point", felt: "Comfort",
@@ -42,6 +46,10 @@ const TEXT = {
     window: "Fenster offen",
     outdoor: "Draußen warm",
     stale: "Raumfühler meldet nichts",
+    attention: "Achtung", faultTitle: "Störung: der Raum wird nicht richtig geregelt",
+    fault_sensor: "Raumfühler ausgefallen", fault_device: "{device} nicht erreichbar", fault_command: "{device} nimmt keine Befehle an",
+    fault_valve: "Ventil {device} schließt nicht", fault_room: "Ein Ventil ist offen, obwohl nicht geheizt wird",
+    faultHint: "Bis das behoben ist, kann es im Raum zu kalt oder zu warm werden.", r_sensor: "Raumfühler ausgefallen",
     reported: "Letzte Fühlermeldung",
     deviceDown: "nicht erreichbar", room: "Raum", target: "Soll", now: "jetzt",
     humidity: "Feuchte", humidex: "Humidex", dewPoint: "Taupunkt", felt: "Gefühlt",
@@ -164,6 +172,17 @@ function call(service, data, onError, domain = "climate") {
   });
 }
 
+// Faults in words. Older versions only had sensor_stale and the device list
+
+function faults(hass, state) {
+  const a = state.attributes;
+  const list = a.faults ?? [
+    ...(a.sensor_stale ? [{ kind: "sensor" }] : []),
+    ...Object.entries(a.devices || {}).filter(([, d]) => !d.available).map(([id]) => ({ kind: "device", device: hass.states[id]?.attributes.friendly_name || id })),
+  ];
+  return list.map((f) => text(hass, `fault_${f.kind}`, { device: f.device || "" }));
+}
+
 // What a thermostat is doing, in one place for card and popup
 
 function describe(hass, state) {
@@ -204,6 +223,7 @@ const SHARED_CSS = `
   .tone-heat { --tone: var(--state-climate-heat-color, ${WARM}); }
   .tone-cool { --tone: var(--state-climate-cool-color, ${COOL}); }
   .tone-warn { --tone: var(--warning-color, #e0a000); }
+  .tone-fault { --tone: var(--error-color, #db4437); }
   .tone-idle { --tone: var(--primary-text-color); }
   .tone-off { --tone: var(--secondary-text-color); }
 `;
@@ -258,8 +278,11 @@ class ThermGenieCard extends HTMLElement {
       return;
     }
     const a = state.attributes;
-    const info = describe(hass, state);
-    const down = Object.values(a.devices || {}).filter((d) => !d.available).length;
+    const problems = faults(hass, state);
+    const info = problems.length
+      ? { icon: "mdi:alert", label: `${text(hass, "attention")}: ${problems[0]}${problems.length > 1 ? ` · +${problems.length - 1}` : ""}`, tone: "fault" }
+      : describe(hass, state);
+    this.$body.classList.toggle("faulty", problems.length > 0);
     const name = this.config.name || a.friendly_name;
     const well = wellbeing(state);
     const controls = well && canSetTarget(state)
@@ -277,9 +300,9 @@ class ThermGenieCard extends HTMLElement {
       : "";
     draw(this, this.$body, `
       <button class="main tone-${info.tone}" data-key="open" aria-haspopup="dialog">
-        <span class="badge ${info.tone === "heat" || info.tone === "cool" ? "running" : ""}">${icon(info.icon)}</span>
+        <span class="badge ${["heat", "cool", "fault"].includes(info.tone) ? "running" : ""}">${icon(info.icon)}</span>
         <span class="names">
-          <span class="name">${esc(name)}${down ? ` <ha-icon class="alert" icon="mdi:alert-circle"></ha-icon>` : ""}</span>
+          <span class="name">${esc(name)}</span>
           <span class="status">${esc(info.label)}</span>
         </span>
         ${well ? "" : `<span class="room"><small>${text(hass, "room")}</small>${degrees(hass, a.room_temperature ?? a.current_temperature)}</span>`}
@@ -302,8 +325,9 @@ class ThermGenieCard extends HTMLElement {
         .names { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
         .name, .status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .name { font-weight: 500; font-size: 14px; color: var(--primary-text-color); }
-        .name .alert { --mdc-icon-size: 14px; color: var(--error-color, #d33); vertical-align: -2px; }
         .status { font-size: 12px; color: var(--secondary-text-color); }
+        #body.faulty { box-shadow: inset 0 0 0 2px var(--error-color, #db4437); border-radius: var(--ha-card-border-radius, 12px); background: color-mix(in srgb, var(--error-color, #db4437) 10%, transparent); }
+        #body.faulty .status { color: var(--error-color, #db4437); font-weight: 600; }
         .room, .stepper .value { display: flex; flex-direction: column; align-items: center; line-height: 1.15; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--primary-text-color); }
         .room { flex: none; font-size: 16px; }
         small { font-size: 10px; font-weight: 400; color: var(--secondary-text-color); }
@@ -580,7 +604,10 @@ class ThermGeniePopup extends HTMLElement {
     draw(this, this.$.status, `<span class="pill tone-${info.tone}">${icon(info.icon)}${esc(info.label)}</span>`);
     this.shadowRoot.getElementById("close").setAttribute("aria-label", text(hass, "close"));
 
-    draw(this, this.$.notice, a.sensor_stale ? `<p class="tone-warn">${text(hass, "stale")}</p>` : "");
+    const problems = faults(hass, state);
+    draw(this, this.$.notice, problems.length
+      ? `<div class="fault" role="alert"><b>${icon("mdi:alert")}${esc(text(hass, "faultTitle"))}</b><ul>${problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul><small>${esc(text(hass, "faultHint"))}</small></div>`
+      : "");
 
     const well = wellbeing(state);
     this.$.dial.classList.toggle("well", well);
@@ -907,6 +934,10 @@ const POPUP_CSS = `
   .round { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--primary-text-color) 7%, transparent); }
   .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 500; }
   .pill ha-icon { --mdc-icon-size: 16px; color: var(--tone); }
+  #notice .fault { margin: 12px 0 0; padding: 12px 14px; border-radius: 14px; color: var(--error-color, #db4437); background: color-mix(in srgb, var(--error-color, #db4437) 12%, transparent); border: 2px solid var(--error-color, #db4437); }
+  #notice .fault b { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+  #notice .fault ul { margin: 8px 0 6px; padding-left: 28px; font-size: 15px; font-weight: 500; color: var(--primary-text-color); }
+  #notice .fault small { display: block; font-size: 12px; color: var(--secondary-text-color); }
   #notice p { margin: 10px 0 0; padding: 9px 12px; font-size: 13px; line-height: 1.35; border-radius: 12px; background: color-mix(in srgb, var(--tone) 10%, transparent); }
   #dial { position: relative; width: min(250px, 100%); margin: 10px auto -12px; aspect-ratio: 1; outline-offset: -8px; border-radius: 50%; }
   #dial svg { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; user-select: none; }

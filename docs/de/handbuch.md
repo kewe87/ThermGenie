@@ -527,6 +527,10 @@ Sie die Grenze oder die Wartezeit. In einem Raum mit Heizsperre löst ein offene
 | **Außenfühler** meldet 12 Stunden nichts | Eine Warme-Tage-Sperre wird aufgehoben, bis er wieder meldet. |
 | **Ein Gerät** ist nicht erreichbar | Die übrigen laufen weiter. Kommt es zurück, wird es sofort angeglichen. |
 | **Befehl** schlägt fehl | Er wird im nächsten Regeltakt wiederholt. |
+| **Befehl** kommt nicht an (das Gerät meldet den neuen Sollwert nie zurück) | Nach drei Minuten wird er erneut gesendet. Nach drei erfolglosen Versuchen gilt das Gerät als *nimmt keine Befehle an*. |
+| **Antwort** in Thermal Wellbeing, während der Raumfühler schweigt | Sie wirkt für heute, wird aber nicht dauerhaft gelernt (Ausnahme *Raumfühler ausgefallen*). |
+
+Jede Störung (Raumfühler ausgefallen, Gerät nicht erreichbar, Gerät nimmt keine Befehle an, Ventil schließt nicht) schaltet den Binärsensor *Störung* ein, Attribut `faults` mit der Liste. Die Karte zeigt sie rot auf der Kachel („Achtung: …“) und als Kasten im Popup. Für eigene Warnungen genügt eine Automation auf *Störung*.
 | **Home Assistant** startet neu | Betriebsart, Profile, I-Anteil und abgeschaltete Automatiken bleiben erhalten. Eine laufende Messphase der Optimierung geht verloren. |
 
 ## 8. Entitäten und Dienste
@@ -546,6 +550,7 @@ die Brücke und der Assistent.
 | --- | --- | --- |
 | Gesperrt durch | Keine, Fenster oder Warme Tage | |
 | Stellwert *Gerät* | Letzter Befehl; Attribute: Versatz, Bremse, I-Speicher | Je Gerät |
+| Störung | Ein/Aus; Attribut `faults` mit allen Störungen | |
 | Raumfühler ausgefallen | Ein/Aus | |
 | Frostschutz aktiv | Ein/Aus | Heizsperre |
 | Ventil schließt nicht | Ein/Aus | Ventilsensor |

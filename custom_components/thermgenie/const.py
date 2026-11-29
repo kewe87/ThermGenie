@@ -211,5 +211,7 @@ COMMAND_TIMEOUT_SEC = 30
 KNOB_WAIT_SEC = 8  # Thermal Wellbeing: a thermostat turned by hand counts once the turning stopped this long
 KNOB_FAR = 1.5  # K, turned this far it says cold or hot instead of a bit cool or a bit warm
 HOLD_WAIT_SEC = 30  # after a command a radio device may still report its old value, and the radio has a budget
+RESEND_SEC = 180  # a setpoint the device never reported back is sent again after this
+RESEND_FAULT = 3  # after this many unanswered sends the device counts as not taking commands
 CLOSE_ABOVE = 0.2  # K past the target that shut a radiator instead of slowly counting its setpoint down
 CLOSE_RELEASE = 0.0  # K past the target at which it regulates again

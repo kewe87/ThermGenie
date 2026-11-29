@@ -952,6 +952,9 @@
       }
     },
     "binary_sensor": {
+      "fault": {
+        "name": "Fault"
+      },
       "sensor_stale": {
         "name": "Room sensor failed"
       },

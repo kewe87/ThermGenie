@@ -1239,3 +1239,56 @@ async def test_a_thermostat_falling_into_its_own_schedule_is_no_turn_of_the_knob
     async_fire_time_changed(hass, later + timedelta(seconds=10))
     await hass.async_block_till_done()
     assert hass.states.get("sensor.wohnbereich_feeling").state != "hot"
+
+
+async def _cycle(hass, freezer, minutes=5):
+    freezer.tick(timedelta(minutes=minutes))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def test_a_lost_command_is_sent_again_and_a_deaf_device_is_a_fault(hass, radio, freezer):
+    devices(hass)
+    hass.states.async_set(SENSOR, "19.0")
+    await setup(hass)
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    climate = hass.data["climate"].get_entity(ENTITY)
+    wz = climate._devices[0]
+    # The radio took it, the device never reports anything back and keeps an old setpoint
+    hass.states.async_set(WZ, "heat", {**hass.states.get(WZ).attributes, "temperature": 32.0})
+    await hass.async_block_till_done()
+    wz.answered = False  # that state above stands for the old value, not an answer
+    sent = len(radio.setpoints(WZ))
+    for _ in range(3):
+        await _cycle(hass, freezer)
+    assert len(radio.setpoints(WZ)) > sent
+    attributes = hass.states.get(ENTITY).attributes
+    assert {"kind": "command", "device": hass.states.get(WZ).name} in attributes["faults"]
+    assert hass.states.get("binary_sensor.wohnbereich_fault").state == "on"
+
+
+async def test_a_device_that_answers_is_not_sent_again(hass, radio, freezer):
+    devices(hass)
+    await setup(hass)
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    climate = hass.data["climate"].get_entity(ENTITY)
+    for device in climate._devices[:2]:
+        await _touch(hass, device.entity_id, "heat", temperature=device.command)
+    radio.calls.clear()
+    await _cycle(hass, freezer)
+    await _cycle(hass, freezer)
+    assert all(d.resent == 0 for d in climate._devices)
+    assert hass.states.get(ENTITY).attributes["faults"] == []
+    assert hass.states.get("binary_sensor.wohnbereich_fault").state == "off"
+
+
+async def test_a_silent_sensor_and_a_dead_device_are_faults(hass, radio, freezer):
+    devices(hass)
+    await setup(hass)
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    hass.states.async_set(KU, "unavailable")
+    freezer.tick(timedelta(hours=3))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    kinds = [f["kind"] for f in hass.states.get(ENTITY).attributes["faults"]]
+    assert "sensor" in kinds and "device" in kinds

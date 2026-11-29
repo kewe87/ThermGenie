@@ -54,7 +54,8 @@ UNUSUAL_STRONG_K = 0.75  # far too warm or cold is doubted sooner: a heat source
 JUMP_SEC = 3 * 3600  # far too warm or cold this soon after a different answer is doubted as well
 CHECK_SEC = 30 * 60  # the reason may come this long after the answer
 # Reasons that make an answer not count for later; unwell and guests still count for today
-REASONS = ("sport", "unwell", "guests", "arrived", "window", "other")
+REASONS = ("sport", "unwell", "guests", "arrived", "window", "sensor", "other")
+ACT_TODAY = ("sensor",)  # special moments whose answers still act for today
 KEEP_TODAY = ("unwell", "guests")  # count for today, and later answers until the next morning are taken the same way
 NEXT_MORNING = 4.0  # o'clock: a visit or a cold lasts until then
 
@@ -197,6 +198,15 @@ class FeelLearner:
         # What was felt is the room as it is, unless it is still far from where it is going
         felt = current if room is None or abs(room - current) > 1.0 else room
         right = _clamp(felt + STEP[feeling], LOW, HIGH)
+        if special in ACT_TODAY:
+            # The room was regulated blind: the answer acts now but says nothing about the room for later
+            self._take(right, m)
+            self.answers[-1].weight, self.answers[-1].reason = 0.0, special
+            self.checking = None
+            self.last_feeling, self.last_at = feeling, m.now
+            self.pending = feeling != "good"
+            self.ask_at = None
+            return self.target(m)
         if special:
             self._remember(Answer(m.now, m.hour, m.weekend, m.outdoor, m.preset, right - m.base, 0.0, special))
             self.checking = None

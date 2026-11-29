@@ -247,3 +247,14 @@ def test_a_quick_correction_is_not_doubted_as_a_jump():
     learner.feel("cold", 21.0, 21.0, m)
     learner.feel("hot", 21.0, 21.0, Moment(m.now + 30, 14.0, False, 2.0, "heat_comfort", 21.0))
     assert learner.checking is None
+
+
+def test_an_answer_while_the_sensor_is_silent_acts_today_but_is_not_learned():
+    learner = FeelLearner()
+    m = Moment(1_800_000_000, 16.0, True, 2.0, "heat_comfort", 22.0)
+    target = learner.feel("cold", None, 22.0, m, special="sensor")
+    assert target > 22.0  # today it gets warmer
+    assert learner.learned_diff(m) == 0.0
+    assert learner.exceptions()[0]["reason"] == "sensor"
+    later = Moment(m.now + 2 * DAY, 16.0, True, 2.0, "heat_comfort", 22.0)
+    assert learner.target(later) == 22.0

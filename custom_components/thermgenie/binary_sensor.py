@@ -11,12 +11,26 @@ from .entity import ThermostatEntity
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
-    entities: list[BinarySensorEntity] = [SensorStale(entry, "sensor_stale")]
+    entities: list[BinarySensorEntity] = [Fault(entry, "fault"), SensorStale(entry, "sensor_stale")]
     if {**entry.data, **entry.options}.get(CONF_LOCK):
         entities.append(FrostBreak(entry, "frost_active"))
     if {**entry.data, **entry.options}.get(CONF_VALVES):
         entities.append(ValveStuck(entry, "valve_stuck"))
     entry.runtime_data.add(async_add_entities, entities)
+
+
+class Fault(ThermostatEntity, BinarySensorEntity):
+    """Anything that keeps the room from being regulated: one sensor for warnings and dashboards."""
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.climate.faults)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {"faults": self.climate.faults}
 
 
 class SensorStale(ThermostatEntity, BinarySensorEntity):

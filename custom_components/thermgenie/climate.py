@@ -47,6 +47,8 @@ from .const import (
     AIRING_FREE,
     SENSOR_SELECT_SUFFIX,
     HOLD_WAIT_SEC,
+    RESEND_FAULT,
+    RESEND_SEC,
     KNOB_FAR,
     KNOB_WAIT_SEC,
     CONF_TUNING,
@@ -164,6 +166,8 @@ class Device:
     sensor_select: str | None = None  # safety net: select entity of the temperature source of the device
     external_sent: float | None = None
     external_sent_at: datetime | None = None
+    answered: bool = True  # the device reported a setpoint since the last command
+    resent: int = 0  # commands sent again because the device never answered
 
     @property
     def closing(self) -> str | None:
@@ -447,6 +451,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
             "profile": self.profile,
             "blocked_by": self._blocked_by(),
             "sensor_stale": self._sensor_stale,
+            "faults": self.faults,
             "recovering": self.recovering,
             "airing_rise": self.runtime.airing.rate,
             "sensor_reported": reported.isoformat() if reported else None,
@@ -675,6 +680,12 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         """A device came back from the dead or was changed by hand: bring it in line right away."""
         old = event.data["old_state"]
         new = event.data["new_state"]
+        if old is not None and new is not None and (old.state, old.attributes.get(ATTR_TEMPERATURE)) != (new.state, new.attributes.get(ATTR_TEMPERATURE)):
+            for device in self._devices:
+                if device.entity_id == event.data["entity_id"]:
+                    device.answered = True
+                    if not self._changed_by_hand(device, new):
+                        device.resent = 0
         if new is None or new.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             self.async_write_ha_state()
         elif old is None or old.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
@@ -711,6 +722,42 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         # A device may round a command to its own steps
         off_by = abs(temperature - device.command) if temperature is not None else 0
         return state.state != (self._mode_role() or device.role) or off_by > (attributes.get("target_temp_step") or 0.5) / 2 + 0.01
+
+    def _resend_lost(self, device: Device, state, now: datetime) -> None:
+        """A radio command can get lost on its way: the device never reports it back and shows its old value.
+
+        Then it is sent again. A device that keeps ignoring its commands is a fault the card shows.
+        A setpoint turned by hand is reported, so it is never taken for a lost command.
+        """
+        if device.answered or device.sent_at is None or (now - device.sent_at).total_seconds() < RESEND_SEC:
+            return
+        if not self._changed_by_hand(device, state):
+            device.answered, device.resent = True, 0  # it took it, the value was already there
+            return
+        device.resent += 1
+        device.command = None
+        _LOGGER.info("%s: %s did not take its command, sending again (%s)", self.entity_id, device.entity_id, device.resent)
+        if device.resent == RESEND_FAULT:
+            self.hass.async_create_task(self.async_log(say(self.hass, "device_deaf", device=self.device_name(device))))
+
+    @property
+    def faults(self) -> list[dict[str, Any]]:
+        """Everything that keeps the room from being regulated as it should, for the card and the problem sensor."""
+        found: list[dict[str, Any]] = []
+        if self._sensor_stale:
+            found.append({"kind": "sensor"})
+        for device in self._devices:
+            if self._device_state(device) is None:
+                found.append({"kind": "device", "device": self.device_name(device)})
+            elif device.resent >= RESEND_FAULT:
+                found.append({"kind": "command", "device": self.device_name(device)})
+        for entity_id in self.valves.stuck:
+            if entity_id == "room":
+                found.append({"kind": "room"})
+            else:
+                state = self.hass.states.get(entity_id)
+                found.append({"kind": "valve", "device": state.name if state else entity_id})
+        return found
 
     @callback
     def _hold_devices(self) -> None:
@@ -1050,7 +1097,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         self._refuse_when_locked(self.profile)
         m = self._moment()
         # With the window open a feeling says nothing about the room: kept, not learned
-        special = "window" if self._window_open else None
+        special = "window" if self._window_open else "sensor" if self._sensor_stale else None
         target = self.runtime.feel.feel(feeling, self._reference(self.profile), self.active_target, m, special)
         if self.runtime.feel.checking is not None:
             self.runtime.feel.checking.update({"via": source, "user": user})
@@ -1234,6 +1281,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
                     continue
                 if device.role == "heat":
                     device.regulator.kd = device.kd * factor
+                self._resend_lost(device, state, now)
                 wanted = self._wanted(device, state, now, force)
                 await self._async_send(device, state, wanted)
                 await self._async_fan(device, state, wanted)
@@ -1513,6 +1561,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
 
     async def _async_command(self, service: str, device: Device, data: dict[str, Any]) -> None:
         device.sent_at = dt_util.utcnow()
+        device.answered = False
         await self._async_call(service, device, data)
 
     async def _async_fan(self, device: Device, state, wanted: float | str) -> None:

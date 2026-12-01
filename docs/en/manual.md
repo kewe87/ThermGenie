@@ -524,7 +524,9 @@ the limit or the waiting time. In a room with a heating lock, an open valve trig
 | **A command** gets lost (the device never reports the new setpoint back) | It is sent again after three minutes. After three tries without an answer the device counts as *does not take commands*. |
 | **An answer** in Thermal Wellbeing while the room sensor is silent | It acts for today but is not learned for later (exception *Room sensor failed*). |
 
-Every fault (room sensor failed, device not reachable, device does not take commands, valve does not close) turns on the binary sensor *Fault* (a device that cannot be reached only after five minutes, so a restart does not flash red), attribute `faults` with the list. The card shows it in red on the tile ("Attention: …") and as a box in the popup. For your own warnings an automation on *Fault* is enough.
+Every fault (room sensor failed, device not reachable, device does not take commands, valve does not close, radiator does not get warm) turns on the binary sensor *Fault* (a device that cannot be reached only after five minutes, so a restart does not flash red), attribute `faults` with the list. The card shows it in red on the tile ("Attention: …") and as a box in the popup. For your own warnings an automation on *Fault* is enough.
+
+*Radiator does not get warm* (valve control): the valve has stood at least half open for an hour, the room is at least 0.3 K below the target and has not risen by 0.1 K since. Mostly the flow is cold (heating off, boiler fault) or the valve is stuck. Apart from that, valve control corrects quickly when a cold room does not warm although the valve is open: at a small opening a valve often gives far less heat than the model expects.
 | **Home Assistant** restarts | Mode, presets, I part and routines switched off stay. A running measurement of the optimization is lost. |
 
 ## 8. Entities and services

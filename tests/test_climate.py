@@ -1305,3 +1305,4 @@ async def test_a_device_away_for_a_moment_is_no_fault(hass, radio, freezer):
     hass.states.async_set(SENSOR, "21.0")
     await _cycle(hass, freezer, minutes=5)
     assert [f["kind"] for f in hass.states.get(ENTITY).attributes["faults"]] == ["device"]
+

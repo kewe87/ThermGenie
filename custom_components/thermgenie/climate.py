@@ -755,6 +755,9 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
                     found.append({"kind": "device", "device": self.device_name(device)})
             elif device.resent >= RESEND_FAULT:
                 found.append({"kind": "command", "device": self.device_name(device)})
+        planner = getattr(self, "_planner", None)
+        if planner is not None and planner.no_heat and self._valve_devices:
+            found.append({"kind": "no_heat"})
         for entity_id in self.valves.stuck:
             if entity_id == "room":
                 found.append({"kind": "room"})
@@ -1391,6 +1394,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
             kept = planner.learned()
             wanted = planner.plan(now.timestamp(), room, self._control_target(now), self._outdoor_or_default(), self._flow())
             planner.command(now.timestamp(), wanted)
+            planner.watch(now.timestamp(), room, self._control_target(now))
             if planner.learned() != kept:
                 self._save_learned()  # what the room needs must survive a restart, also while the model rests
         else:

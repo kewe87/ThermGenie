@@ -46,7 +46,13 @@ OVERSHOOT_FREE = 0.1  # K above the target that cost like being too cold
 OVERSHOOT_WEIGHT = 5.0
 MOVE_WEIGHT = 1e-4  # per squared percent of valve change
 TRIM_GAIN = 2.0  # percent per kelvin hour
-TRIM_MAX = 10.0
+TRIM_FAST_GAIN = 20.0  # percent per kelvin hour, while the room plainly does not do what the model expects
+TRIM_FAST_ERROR = 0.3  # K below the target from which a room that does not warm counts as starved
+TRIM_FAST_SLOPE = 0.1  # K/h, a room rising slower than this is not warming
+TRIM_MAX = 40.0
+NO_HEAT_VALVE = 50.0  # percent, from this opening a cold room must warm
+NO_HEAT_SEC = 60 * 60  # this long open without the room rising is a fault
+NO_HEAT_RISE = 0.1  # K the room must at least rise in that time
 
 PI_KP = 40.0  # percent per kelvin
 PI_KI = 10.0  # percent per kelvin hour
@@ -288,6 +294,8 @@ class ValvePlanner:
         self.mode = "pi"
         self.trend: deque[tuple[float, float]] = deque()
         self.forecast: float | None = None  # where the PI regulator expects the room, for the history
+        self._open_since: tuple[float, float] | None = None  # when the valve stood wide open for a cold room, and the room then
+        self.no_heat = False  # wide open for an hour and the room does not rise: the radiator gives no heat
 
     @property
     def pi_integral(self) -> float | None:
@@ -309,8 +317,20 @@ class ValvePlanner:
         """What the planner keeps across restarts, to tell when it is worth saving."""
         return (round(self.pi_integral or 0.0), round(self.trim * 2) / 2)
 
+    def watch(self, now: float, room: float, target: float) -> bool:
+        """Tell whether the radiator gives no heat: wide open for a cold room and the room does not rise."""
+        if target - room < TRIM_FAST_ERROR or (self.last_valve or 0.0) < NO_HEAT_VALVE:
+            self._open_since = None
+        elif self._open_since is None or room < self._open_since[1]:
+            self._open_since = (now, room)  # measured from the coldest point
+        start = self._open_since
+        self.no_heat = start is not None and now - start[0] >= NO_HEAT_SEC and room - start[1] < NO_HEAT_RISE
+        return self.no_heat
+
     def reset(self) -> None:
         """Start the measurement again. What the room needs stays, only forgetting the model clears it."""
+        self._open_since = None
+        self.no_heat = False
         self.last_time = None
         self.trend.clear()
         self.forecast = None
@@ -368,7 +388,13 @@ class ValvePlanner:
             return _clamp(PI_KP * ahead_error + self.pi_integral, 0.0, 100.0)
         self.mode = "model"
         self.forecast = None
-        self.trim = _clamp(self.trim + TRIM_GAIN * error * hours, -TRIM_MAX, TRIM_MAX)
+        gain = TRIM_GAIN
+        settled = self._sent_at is not None and now - self._sent_at > 2 * self.model.best.tau_min * 60.0
+        if settled and ((error > TRIM_FAST_ERROR and slope < TRIM_FAST_SLOPE) or (error < -OVERSHOOT_FREE and slope > 0.0)):
+            # The room plainly does not follow the model, at a small opening a valve gives far less than a
+            # straight line through its range says. The slow trim needs a day for that, the room is cold now.
+            gain = TRIM_FAST_GAIN
+        self.trim = _clamp(self.trim + gain * error * hours, -TRIM_MAX, TRIM_MAX)
         best, best_cost = 0.0, None
         settle = SETTLE_MIN // PLAN_STEP_MIN
         for step in range(0, 101, int(VALVE_STEP)):

@@ -8,7 +8,7 @@ import pytest
 from custom_components.thermgenie.valve_control import RoomModel, ValvePlanner, heat_input, round_valve
 
 
-def simulate(days, outdoor_base=3.0, seed=1, tau=30.0, a=2.0, b=0.08, c=0.2):
+def simulate(days, outdoor_base=3.0, seed=1, tau=30.0, a=2.0, b=0.08, c=0.2, curve=None, curve_from=0.0):
     """A virtual room heated by a valve, measured every 5 minutes with a 0.1 K sensor."""
     random.seed(seed)
     model = RoomModel()
@@ -21,7 +21,8 @@ def simulate(days, outdoor_base=3.0, seed=1, tau=30.0, a=2.0, b=0.08, c=0.2):
         outdoor = outdoor_base + 4 * sin((hour - 9) / 24 * 2 * pi)
         flow = 60 - 0.8 * outdoor
         for _ in range(5):
-            heat += (heat_input(valve, room, flow) - heat) * (1 - exp(-1 / tau))
+            real = curve(valve) if curve is not None and t >= curve_from else valve
+            heat += (heat_input(real, room, flow) - heat) * (1 - exp(-1 / tau))
             room += (a * heat - b * (room - outdoor) + c) / 60
         t += 300
         measured = round(room + random.gauss(0, 0.03), 1)
@@ -195,3 +196,40 @@ def test_the_correction_of_the_plan_survives_a_restart():
     assert planner.trim == 4.0
     again = ValvePlanner(RoomModel(model.as_dict()))
     assert again.trim == 4.0
+
+
+def test_a_cold_room_that_does_not_warm_opens_the_valve_quickly():
+    # The room stalls below the target although the model expects it to warm (a valve gives
+    # far less at a small opening than a straight line says): the correction must not need a day.
+    _model, planner, log = simulate(4)
+    assert planner.mode == "model"
+    t, _hour, _target, _room, valve, _mode = log[-1]
+    planner.last_valve, planner._sent_at = 25.0, t - 3600
+    before = planner.trim
+    wanted = []
+    for step in range(1, 13):
+        wanted.append(planner.plan(t + step * 300, 21.2, 22.0, 3.0, 57.0))
+    assert planner.trim - before > 10.0
+    assert wanted[-1] >= wanted[0]
+
+
+def test_a_room_that_warms_as_expected_keeps_the_slow_correction():
+    _model, planner, log = simulate(4)
+    t = log[-1][0]
+    planner.last_valve, planner._sent_at = 25.0, t - 3600
+    before = planner.trim
+    for step in range(1, 13):
+        planner.plan(t + step * 300, 21.0 + step * 0.05, 22.0, 3.0, 57.0)
+    assert planner.trim - before < 2.0
+
+
+def test_wide_open_for_an_hour_without_rise_is_no_heat():
+    from custom_components.thermgenie.valve_control import RoomModel, ValvePlanner
+    planner = ValvePlanner(RoomModel())
+    planner.last_valve = 60.0
+    assert not planner.watch(0.0, 20.0, 21.0)
+    assert not planner.watch(1800.0, 20.05, 21.0)
+    assert planner.watch(3600.0, 20.05, 21.0)
+    assert not planner.watch(3700.0, 20.3, 21.0)  # rising again
+    planner.last_valve = 20.0
+    assert not planner.watch(9000.0, 20.0, 21.0)

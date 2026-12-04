@@ -18,7 +18,7 @@ Until the model knows the room well enough a simple PI regulator drives the valv
 
 from collections import deque
 from dataclasses import dataclass
-from math import exp, sqrt
+from math import exp, isfinite, sqrt
 from typing import Any
 
 FLOW_NORM = 40.0  # K of flow above the room that count as one unit of heat
@@ -43,6 +43,8 @@ KEEP_RMSE = 1.0  # K/h
 HEATING_HEAT = 0.3  # heat of a sample with the radiators clearly warm, at the full range of the valve
 COOLING_HEAT = 0.05  # and clearly cold
 BOUNDS = ((0.02, 30.0), (0.0, 2.0), (-3.0, 3.0))
+START = (1.0, 0.1, 0.0)  # a, b and c before anything was learned
+RAW_MAX = 1e6  # an estimate beyond this is broken
 
 HORIZON_MIN = 120
 PLAN_STEP_MIN = 5
@@ -56,6 +58,14 @@ TRIM_FAST_ERROR = 0.3  # K below the target from which a room that does not warm
 TRIM_FAST_SLOPE = 0.1  # K/h, a room rising slower than this is not warming
 TRIM_FAST_WAIT_MAX = 45 * 60  # s, a slow room (long delay) must not keep a cold room waiting for hours
 TRIM_MAX = 40.0
+# The slow correction learns only what stays off near the target. Far from it the plan is on its way
+# there: a target raised by 2 K wound it up by 7.5 in one evening (living room, 3 Dec), and 80 % of
+# what it moved in a week came from such ways up and down, not from the room being off the model.
+TRIM_BAND = 0.5  # K
+# Another radiator delay takes over only when it predicts clearly better. The four lie within a few
+# percent of each other, and the plain best one changed 26 to 52 times a week per room. Every change
+# swaps the heat the radiator is thought to hold and the room it is planned with, and the plan jumps.
+SWITCH_RMSE = 0.9  # share of the fit of the delay in use that another one must reach
 NO_HEAT_VALVE = 50.0  # percent, from this opening a cold room must warm
 NO_HEAT_SEC = 60 * 60  # this long open without the room rising is a fault
 NO_HEAT_RISE = 0.1  # K the room must at least rise in that time
@@ -93,25 +103,122 @@ def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
+def _number(value: Any, default: float) -> float:
+    """Read a stored number, the default for anything else."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if isfinite(number) else default
+
+
 def round_valve(value: float) -> float:
     """Round to the valve step and keep within 0 to 100 percent."""
     return float(_clamp(round(value / VALVE_STEP) * VALVE_STEP, 0.0, 100.0))
 
 
+def _solve(matrix: list[list[float]], right: list[float]) -> list[float] | None:
+    """Solve a small linear system, None when it has no clear answer."""
+    size = len(right)
+    rows = [list(matrix[i]) + [right[i]] for i in range(size)]
+    for col in range(size):
+        pivot = max(range(col, size), key=lambda r: abs(rows[r][col]))
+        if abs(rows[pivot][col]) < 1e-12:
+            return None
+        rows[col], rows[pivot] = rows[pivot], rows[col]
+        for r in range(col + 1, size):
+            factor = rows[r][col] / rows[col][col]
+            rows[r] = [a - factor * b for a, b in zip(rows[r], rows[col])]
+    result = [0.0] * size
+    for i in reversed(range(size)):
+        result[i] = (rows[i][size] - sum(rows[i][j] * result[j] for j in range(i + 1, size))) / rows[i][i]
+    return result
+
+
+def _within_bounds(raw: list[float], p: list[list[float]]) -> list[float]:
+    """Return the parameters within the physical bounds that explain the data best.
+
+    raw is what the least squares found without bounds and p how sure it is. A parameter held at a
+    bound moves the others along with it, the way the data ties them together: simply cutting each
+    one off left a set that fitted nothing, and the next steps drove it further away.
+    """
+    if all(low <= value <= high for value, (low, high) in zip(raw, BOUNDS)):
+        return list(raw)
+    size = len(raw)
+    best: list[float] | None = None
+    best_cost = 0.0
+    for case in range(1, 3**size):  # every way to hold some parameters at their lower or upper bound
+        held = {}
+        for i in range(size):
+            choice = case // 3**i % 3
+            if choice:
+                held[i] = BOUNDS[i][choice - 1]
+        index = list(held)
+        shift = [held[i] - raw[i] for i in index]
+        weight = _solve([[p[i][j] for j in index] for i in index], shift)
+        if weight is None:
+            continue
+        cost = sum(s * w for s, w in zip(shift, weight))
+        if cost < 0.0 or (best is not None and cost >= best_cost):
+            continue
+        theta = [held[i] if i in held else raw[i] + sum(p[i][j] * w for j, w in zip(index, weight)) for i in range(size)]
+        if all(low - 1e-9 <= value <= high + 1e-9 for value, (low, high) in zip(theta, BOUNDS)):
+            best, best_cost = theta, cost
+    if best is None:  # the certainty is useless: cut off, better than nothing
+        best = raw
+    return [_clamp(value, low, high) for value, (low, high) in zip(best, BOUNDS)]
+
+
 class Estimator:
-    """Recursive least squares over a, b and c for one radiator delay."""
+    """Recursive least squares over a, b and c for one radiator delay.
+
+    The least squares run free (raw), the parameters in use (theta) are the best ones within the
+    physical bounds. Cutting the running estimate itself off at the bounds trapped it: replayed on a
+    week of four rooms, every room ended with at least three of four delays predicting 20 K/h and
+    more beside the room, and clean data did not bring them back.
+    """
 
     def __init__(self, tau_min: float, data: dict[str, Any] | None = None) -> None:
         self.tau_min = tau_min
-        self.theta = [1.0, 0.1, 0.0]
-        self.p = [[P_START if i == j else 0.0 for j in range(3)] for i in range(3)]
         self.heat = 0.0
-        self.mse: float | None = None
+        self.restart()
         if data:
-            self.theta = [float(v) for v in data["theta"]]
-            self.p = [[float(v) for v in row] for row in data["p"]]
-            self.heat = float(data.get("heat", 0.0))
-            self.mse = data.get("mse")
+            self.heat = _number(data.get("heat"), 0.0)
+            self._restore(data)
+
+    def restart(self) -> None:
+        """Forget what was learned, the warmth of the radiators stays."""
+        self.theta = list(START)
+        self.raw = list(START)
+        self.p = [[P_START if i == j else 0.0 for j in range(3)] for i in range(3)]
+        self.mse: float | None = None
+        self.seen = 0  # samples learned since the start
+
+    def _restore(self, data: dict[str, Any]) -> None:
+        """Take over what was stored, as far as it can be trusted."""
+        try:
+            theta = [float(v) for v in data["theta"]]
+            p = [[float(v) for v in row] for row in data["p"]]
+            raw = [float(v) for v in data["raw"]] if "raw" in data else None
+            mse = None if data.get("mse") is None else float(data["mse"])
+            seen = None if data.get("seen") is None else int(data["seen"])
+        except (KeyError, TypeError, ValueError):
+            return
+        if len(theta) != 3 or len(p) != 3 or any(len(row) != 3 for row in p) or (raw is not None and len(raw) != 3):
+            return
+        if not all(isfinite(v) for v in [*theta, *(raw or []), *(v for row in p for v in row), mse or 0.0]):
+            return
+        if any(p[i][i] <= 0.0 for i in range(3)):
+            return
+        if raw is None:
+            # Stored by a version that cut the running estimate off at the bounds. One that sits at a
+            # bound or predicts badly is trapped and starts again, the others carry on as they are.
+            at_bound = any(value <= low or value >= high for value, (low, high) in zip(theta, BOUNDS))
+            if at_bound or mse is None or sqrt(mse) > KEEP_RMSE:
+                return
+            raw = list(theta)
+        self.theta, self.raw, self.p, self.mse = theta, raw, p, mse
+        self.seen = READY_SAMPLES if seen is None else seen
 
     def advance(self, heat: float, seconds: float) -> None:
         """Let the radiators warm up or cool down for some seconds."""
@@ -122,20 +229,37 @@ class Estimator:
         return sum(t * v for t, v in zip(self.theta, x))
 
     def learn(self, x: list[float], y: float) -> None:
-        """One step of recursive least squares, the parameters stay within physical bounds."""
+        """One step of recursive least squares, the parameters in use stay within physical bounds."""
         error = y - self.predict(x)
-        self.mse = error * error if self.mse is None else (1 - ERROR_SMOOTH) * self.mse + ERROR_SMOOTH * error * error
         px = [sum(self.p[i][j] * x[j] for j in range(3)) for i in range(3)]
         denom = FORGET + sum(x[i] * px[i] for i in range(3))
+        if not isfinite(denom) or denom <= 0.0:
+            self.restart()  # the certainty broke down: nothing built on it can be trusted
+            return
+        self.mse = error * error if self.mse is None else (1 - ERROR_SMOOTH) * self.mse + ERROR_SMOOTH * error * error
         gain = [v / denom for v in px]
-        self.theta = [_clamp(self.theta[i] + gain[i] * error, *BOUNDS[i]) for i in range(3)]
-        self.p = [[(self.p[i][j] - gain[i] * px[j]) / FORGET for j in range(3)] for i in range(3)]
+        raw_error = y - sum(t * v for t, v in zip(self.raw, x))
+        self.raw = [self.raw[i] + gain[i] * raw_error for i in range(3)]
+        p = [[(self.p[i][j] - gain[i] * px[j]) / FORGET for j in range(3)] for i in range(3)]
+        self.p = [[(p[i][j] + p[j][i]) / 2.0 for j in range(3)] for i in range(3)]  # rounding must not skew it
         trace = sum(self.p[i][i] for i in range(3))
         if trace > P_MAX:  # nothing new to learn for a long time: do not let it run away
             self.p = [[v * P_MAX / trace for v in row] for row in self.p]
+        if not all(isfinite(v) and abs(v) < RAW_MAX for v in self.raw) or any(self.p[i][i] <= 0.0 for i in range(3)):
+            self.restart()
+            return
+        self.theta = _within_bounds(self.raw, self.p)
+        self.seen += 1
 
     def as_dict(self) -> dict[str, Any]:
-        return {"theta": [round(v, 5) for v in self.theta], "p": [[round(v, 6) for v in row] for row in self.p], "heat": round(self.heat, 4), "mse": None if self.mse is None else round(self.mse, 5)}
+        return {
+            "theta": [round(v, 5) for v in self.theta],
+            "raw": [round(v, 5) for v in self.raw],
+            "p": [[round(v, 6) for v in row] for row in self.p],
+            "heat": round(self.heat, 4),
+            "mse": None if self.mse is None else round(self.mse, 5),
+            "seen": self.seen,
+        }
 
 
 @dataclass
@@ -150,19 +274,23 @@ class RoomModel:
     """Learns the room from what the valves did and how the temperature answered."""
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
-        data = data or {}
-        stored = {float(e["tau_min"]): e for e in data.get("estimators", [])}
+        data = data if isinstance(data, dict) else {}
+        stored = {}
+        for kept in data.get("estimators") or []:  # a damaged entry starts again, it must not stop the thermostat
+            if isinstance(kept, dict) and (tau := _number(kept.get("tau_min"), 0.0)):
+                stored[tau] = kept
         self.estimators = [Estimator(tau, stored.get(tau)) for tau in TAUS_MIN]
-        self.samples = int(data.get("samples", 0))
-        self.heating_samples = int(data.get("heating_samples", 0))
-        self.cooling_samples = int(data.get("cooling_samples", 0))
-        self.flow_mean = data.get("flow_mean")
+        self.samples = int(_number(data.get("samples"), 0.0))
+        self.heating_samples = int(_number(data.get("heating_samples"), 0.0))
+        self.cooling_samples = int(_number(data.get("cooling_samples"), 0.0))
+        self.flow_mean = None if data.get("flow_mean") is None else _number(data.get("flow_mean"), FLOW_DEFAULT)
         # What the PI regulator found the room needs, kept across restarts and airing: started
         # afresh from the outdoor temperature every time, a strong radiator in a small room
         # opened far too wide and overshot after each restart
-        self.pi_integral: float | None = data.get("pi_integral")
-        self.trim = float(data.get("trim", 0.0))  # the correction of the planned opening, kept as well
+        self.pi_integral: float | None = None if data.get("pi_integral") is None else _clamp(_number(data.get("pi_integral"), 0.0), -PI_I_MAX, PI_I_MAX)
+        self.trim = _clamp(_number(data.get("trim"), 0.0), -TRIM_MAX, TRIM_MAX)  # the correction of the planned opening, kept as well
         self.bias = 0.0  # K/h the model was off lately, corrects the plan until the fit catches up
+        self._chosen: float | None = _number(data.get("chosen"), 0.0) or None  # the delay in use
         self._window: deque[_Sample] = deque()
         self._last: float | None = None
 
@@ -170,7 +298,17 @@ class RoomModel:
     def best(self) -> Estimator:
         """Return the delay that predicts the room best so far."""
         scored = [e for e in self.estimators if e.mse is not None]
-        return min(scored, key=lambda e: e.mse) if scored else self.estimators[1]
+        # One that only just started again knows nothing yet, a lucky first sample must not make it the best
+        seasoned = [e for e in scored if e.seen >= READY_SAMPLES]
+        scored = seasoned or scored
+        if not scored:
+            return self.estimators[1]
+        leader = min(scored, key=lambda e: e.mse)
+        held = next((e for e in scored if e.tau_min == self._chosen), None)
+        if held is not None and leader.mse > SWITCH_RMSE**2 * held.mse:
+            return held
+        self._chosen = leader.tau_min
+        return leader
 
     @property
     def ready(self) -> bool:
@@ -182,6 +320,7 @@ class RoomModel:
         best = self.best
         return (
             self.samples >= READY_SAMPLES
+            and best.seen >= READY_SAMPLES
             and self.heating_samples >= READY_HEATING
             and self.cooling_samples >= READY_COOLING
             and best.mse is not None
@@ -295,6 +434,7 @@ class RoomModel:
             "flow_mean": self.flow_mean,
             "pi_integral": None if self.pi_integral is None else round(self.pi_integral, 2),
             "trim": round(self.trim, 2),
+            "chosen": self._chosen,
         }
 
 
@@ -308,7 +448,7 @@ class ValvePlanner:
         self.mode = "pi"
         self.trend: deque[tuple[float, float]] = deque()
         self.forecast: float | None = None  # where the PI regulator expects the room, for the history
-        self._open_since: tuple[float, float] | None = None  # when the valve stood wide open for a cold room, and the room then
+        self._open_since: tuple[float, float, float, float] | None = None  # valve wide open for a cold room since, room then, coldest point since, room there
         self.no_heat = False  # wide open for an hour and the room does not rise: the radiator gives no heat
 
     @property
@@ -335,10 +475,17 @@ class ValvePlanner:
         """Tell whether the radiator gives no heat: wide open for a cold room and the room does not rise."""
         if target - room < TRIM_FAST_ERROR or (self.last_valve or 0.0) < min(NO_HEAT_VALVE, 0.8 * largest):
             self._open_since = None
-        elif self._open_since is None or room < self._open_since[1]:
-            self._open_since = (now, room)  # measured from the coldest point
+        elif self._open_since is None:
+            self._open_since = (now, room, now, room)
+        elif room < self._open_since[3]:
+            self._open_since = (*self._open_since[:2], now, room)  # measured from the coldest point
         start = self._open_since
-        self.no_heat = start is not None and now - start[0] >= NO_HEAT_SEC and room - start[1] < NO_HEAT_RISE
+        self.no_heat = start is not None and room - start[3] < NO_HEAT_RISE and (
+            now - start[2] >= NO_HEAT_SEC
+            # A room that keeps falling sets a new low all the time: open twice as long and still
+            # not above where it stood when the valve opened, it gets no heat either
+            or (now - start[0] >= 2 * NO_HEAT_SEC and room - start[1] < NO_HEAT_RISE)
+        )
         return self.no_heat
 
     def reset(self) -> None:
@@ -402,7 +549,7 @@ class ValvePlanner:
             return _clamp(PI_KP * ahead_error + self.pi_integral, 0.0, 100.0)
         self.mode = "model"
         self.forecast = None
-        gain = TRIM_GAIN
+        gain = TRIM_GAIN if abs(error) <= TRIM_BAND else 0.0
         settled = self._sent_at is not None and now - self._sent_at > min(2 * self.model.best.tau_min * 60.0, TRIM_FAST_WAIT_MAX)
         if settled and ((error > TRIM_FAST_ERROR and slope < TRIM_FAST_SLOPE) or (error < -OVERSHOOT_FREE and slope > 0.0)):
             # The room plainly does not follow the model, at a small opening a valve gives far less than a
@@ -432,7 +579,11 @@ class ValvePlanner:
         elif error > 0.0:
             trim = min(trim, max(self.trim, largest - best))
         self.trim = _clamp(trim, -TRIM_MAX, TRIM_MAX)
-        return _clamp(best + self.trim, 0.0, largest)
+        # Clearly too warm, the correction must not hold the valve open by itself: it was learned near the
+        # target and no longer learns out here, so nothing would ever take it back. It stays as it is for
+        # the time the room is near the target again.
+        acting = min(self.trim, 0.0) if error < -TRIM_BAND else self.trim
+        return _clamp(best + acting, 0.0, largest)
 
     def command(self, now: float, wanted: float) -> float | None:
         """Return the opening to send now, None when the valve stays where it is."""

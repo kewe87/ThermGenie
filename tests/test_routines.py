@@ -363,6 +363,20 @@ async def test_heat_guard_starts_the_cooler_when_hot_and_on_the_way(hass, radio,
     assert hass.states.get(ENTITY).state == "off"  # cooldown
 
 
+async def test_heat_guard_window_may_run_over_midnight(hass, radio, freezer, pushes):
+    # From 20:00 until 06:00 was never true, the guard simply never started
+    devices(hass)
+    freezer.move_to(LOCAL_NOON + timedelta(hours=10))  # 22:00 local
+    hass.states.async_set(PERSON, "not_home")
+    hass.states.async_set("sensor.gefuehlt", "25")
+    hass.states.async_set("sensor.distanz", "50000")
+    await setup(hass, presence_entity=PERSON, guard_sensor="sensor.gefuehlt", guard_distance="sensor.distanz", notify_service="notify.handy", period_min=5, guard_from="20:00:00", guard_until="06:00:00")
+    await _cooled_before(hass)
+    for _ in range(7):
+        await tick(hass, freezer, 5)
+    assert hass.states.get(ENTITY).state == "cool"
+
+
 async def test_heat_guard_waits_while_the_heating_settings_are_in_use(hass, radio, freezer, pushes):
     devices(hass)
     freezer.move_to(LOCAL_NOON)
@@ -754,3 +768,79 @@ async def test_an_alarm_before_the_fixed_time_goes_first(hass, radio, freezer):
     await setup(hass, wake_entity="input_datetime.wecker", wake_fallback_on=True, wake_fallback=(local + timedelta(hours=2)).strftime("%H:%M:00"))
     status = hass.states.get(ENTITY).attributes["routines"]
     assert dt_util.parse_datetime(status["wake_at"]) == alarm - timedelta(minutes=45)
+
+
+async def test_boost_ends_after_its_time_also_when_home_assistant_restarts_in_between(hass, radio, freezer):
+    # The preset came back with the restart, the clock that ends it did not: the room stayed on boost
+    # until somebody noticed
+    devices(hass)
+    freezer.move_to(NOW)
+    entry = await setup(hass, boost_minutes=10, cool_boost=16, cool_comfort=24.5)
+    await service(hass, "set_hvac_mode", hvac_mode="cool")
+    await service(hass, "set_preset_mode", preset_mode="boost")
+    freezer.tick(timedelta(minutes=4))
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(ENTITY)
+    assert (state.attributes["preset_mode"], state.attributes["temperature"]) == ("boost", 16)
+    assert dt_util.parse_datetime(state.attributes["routines"]["boost_until"]) == NOW + timedelta(minutes=10)
+    freezer.tick(timedelta(minutes=7))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    state = hass.states.get(ENTITY)
+    assert (state.attributes["preset_mode"], state.attributes["temperature"]) == ("comfort", 24.5)
+
+
+async def test_a_boost_whose_time_ran_out_while_home_assistant_was_down_ends_at_the_start(hass, radio, freezer):
+    devices(hass)
+    freezer.move_to(NOW)
+    entry = await setup(hass, boost_minutes=10)
+    await service(hass, "set_hvac_mode", hvac_mode="heat")
+    await service(hass, "set_preset_mode", preset_mode="boost")
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=30))
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY).attributes["preset_mode"] == "comfort"
+
+
+async def test_wake_up_is_caught_up_on_when_its_moment_fell_into_a_restart(hass, radio, freezer):
+    # The moment is found between two rounds. The first round after a start had none before it, so a
+    # restart at the wrong minute left the room on eco for that morning
+    devices(hass)
+    freezer.move_to(NOW)
+    wake = NOW + timedelta(minutes=50)
+    hass.states.async_set("input_datetime.wecker", "x", {"timestamp": wake.timestamp()})
+    entry = await setup(hass, wake_entity="input_datetime.wecker", period_min=2)
+    await service(hass, "set_hvac_mode", hvac_mode="heat")
+    await service(hass, "set_preset_mode", preset_mode="eco")
+    await tick(hass, freezer, 2)
+    await tick(hass, freezer, 2)  # four minutes gone, the moment is at five
+    assert hass.states.get(ENTITY).attributes["preset_mode"] == "eco"
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=3))
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await tick(hass, freezer, 2)
+    assert hass.states.get(ENTITY).attributes["preset_mode"] == "comfort"
+
+
+async def test_after_a_long_break_an_old_wake_up_moment_is_left_alone(hass, radio, freezer):
+    devices(hass)
+    freezer.move_to(NOW)
+    wake = NOW + timedelta(hours=3)
+    hass.states.async_set("input_datetime.wecker", "x", {"timestamp": wake.timestamp()})
+    entry = await setup(hass, wake_entity="input_datetime.wecker", period_min=2)
+    await service(hass, "set_hvac_mode", hvac_mode="heat")
+    await service(hass, "set_preset_mode", preset_mode="eco")
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(hours=2, minutes=30))  # the moment passed a quarter of an hour ago, hours after the stop
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await tick(hass, freezer, 2)
+    assert hass.states.get(ENTITY).attributes["preset_mode"] == "eco"

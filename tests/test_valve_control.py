@@ -1,11 +1,11 @@
 """Tests of the valve control: the room model, the plan and the valve commands."""
 
-from math import exp, sin, pi
+from math import exp, isfinite, sin, sqrt, pi
 import random
 
 import pytest
 
-from custom_components.thermgenie.valve_control import RoomModel, ValvePlanner, heat_input, round_valve
+from custom_components.thermgenie.valve_control import BOUNDS, READY_SAMPLES, START, Estimator, RoomModel, ValvePlanner, heat_input, round_valve
 
 
 def simulate(days, outdoor_base=3.0, seed=1, tau=30.0, a=2.0, b=0.08, c=0.2, curve=None, curve_from=0.0):
@@ -314,3 +314,139 @@ def test_a_model_at_the_limit_of_its_fit_does_not_flip_between_regulators():
         estimator.mse = 0.9 * 0.9
     planner.plan(t + 600, 21.0, 21.0, 3.0, 57.0)
     assert planner.mode == "pi"
+
+
+def test_warming_up_to_a_higher_target_does_not_wind_the_correction_up():
+    # Living room 3 Dec: target 22 to 22.5 after airing, the room rose as planned from 19.9 to 22.3 in
+    # 3.5 hours, the correction ran from 5 to 12.5 and held the valve at 10-25 % for three hours after
+    # the night target of 20, with the room 1.2-2.4 K too warm. The plan knows the way up, the correction
+    # is only for what stays off near the target.
+    _model, planner, log = simulate(4, a=6.0)
+    t = log[-1][0]
+    planner.trim, planner.last_valve, planner._sent_at = 0.0, 30.0, t
+    for step in range(1, 43):  # 3.5 hours, rising 0.7 K/h towards the target
+        planner.plan(t + step * 300, 19.9 + 2.4 * step / 42, 22.5, 3.0, 68.0)
+    assert planner.trim < 2.0
+
+
+def test_a_room_that_keeps_cooling_with_the_valve_wide_open_is_no_heat():
+    # The boiler failed: the valve is wide open and the room falls 0.2 K an hour. Measured from the
+    # coldest point only, the clock started again at every new low and the fault never came.
+    planner = ValvePlanner(RoomModel())
+    planner.last_valve = 80.0
+    seen = [planner.watch(minute * 60.0, 20.5 - 0.2 * minute / 60, 21.0) for minute in range(0, 181, 5)]
+    assert seen[-1]
+    assert not any(seen[: 2 * 60 // 5])  # not before two hours: the radiator needs time to warm up
+
+
+def _clean_room(estimator, samples, seed=3):
+    """Feed slopes of a room with a = 3, b = 0.05 and c = 0.4, measured with the noise of a 0.1 K sensor."""
+    random.seed(seed)
+    outdoor = 5.0
+    for k in range(samples):
+        outdoor = min(9.0, max(1.0, outdoor + random.uniform(-0.15, 0.15)))
+        room = 20.5 + 1.5 * sin(k / 40)
+        heat = max(0.0, 0.2 + 0.2 * sin(k / 13))
+        estimator.learn([heat, -(room - outdoor), 1.0], 3 * heat - 0.05 * (room - outdoor) + 0.4 + random.gauss(0, 0.3))
+
+
+def test_the_estimator_learns_a_plain_room_and_is_not_caught_at_its_limits():
+    # A week of the real rooms replayed: every delay of the living room and the study, three of four
+    # in the bath ended 19 to 33 K/h off, with heat loss and extra heat stuck at their upper limits.
+    # The estimate was cut to its limits inside the recursion, which then no longer fitted its own
+    # covariance and could not find back. This room alone showed it within 300 samples.
+    estimator = Estimator(25.0)
+    _clean_room(estimator, 300)
+    assert sqrt(estimator.mse) < 0.5
+    assert estimator.theta[0] == pytest.approx(3.0, abs=0.6)
+    assert all(low <= value <= high for value, (low, high) in zip(estimator.theta, BOUNDS))
+
+
+def test_the_estimator_finds_back_after_a_disturbance():
+    estimator = Estimator(25.0)
+    _clean_room(estimator, 300)
+    for _ in range(40):  # an oven, the sun: the room rises fast with the valve shut
+        estimator.learn([0.0, -15.0, 1.0], 6.0)
+    assert sqrt(estimator.mse) > 1.0
+    _clean_room(estimator, 600, seed=4)
+    assert sqrt(estimator.mse) < 0.5
+    assert all(isfinite(value) for value in estimator.theta + estimator.raw)
+
+
+def test_what_an_older_version_left_at_its_limits_starts_again():
+    p = [[0.01 if i == j else 0.0 for j in range(3)] for i in range(3)]
+    caught = Estimator(25.0, {"theta": [5.0, 2.0, 3.0], "p": p, "heat": 0.2, "mse": 400.0})
+    assert (caught.theta, caught.mse, caught.seen) == (list(START), None, 0)
+    assert caught.heat == 0.2  # the radiator is as warm as it was
+    off = Estimator(25.0, {"theta": [3.0, 0.05, 0.4], "p": p, "heat": 0.0, "mse": 4.0})
+    assert off.mse is None  # inside its limits but far off: nothing worth keeping
+    good = Estimator(25.0, {"theta": [3.0, 0.05, 0.4], "p": p, "heat": 0.0, "mse": 0.25})
+    assert (good.theta, good.raw, good.mse) == ([3.0, 0.05, 0.4], [3.0, 0.05, 0.4], 0.25)
+    assert good.seen >= READY_SAMPLES
+    again = Estimator(25.0, good.as_dict())
+    assert (again.theta, again.raw, again.p, again.seen) == (good.theta, good.raw, good.p, good.seen)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "nonsense",
+        {"estimators": "nonsense"},
+        {"estimators": [None, 5, {"tau_min": "x"}, {"tau_min": 25.0}]},
+        {"estimators": [{"tau_min": 25.0, "theta": [1.0, float("nan"), 0.0], "p": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "mse": 0.1}]},
+        {"estimators": [{"tau_min": 25.0, "theta": [1.0, 0.1], "p": [[1, 0], [0, 1]], "mse": 0.1}]},
+        {"estimators": [{"tau_min": 25.0, "theta": [1.0, 0.1, 0.0], "p": [[-1, 0, 0], [0, 1, 0], [0, 0, 1]], "mse": 0.1}]},
+        {"estimators": [{"tau_min": 25.0, "theta": [1.0, 0.1, 0.0], "raw": "x", "p": None, "mse": "y", "seen": []}]},
+        {"samples": "many", "heating_samples": None, "cooling_samples": float("inf"), "flow_mean": "warm", "pi_integral": "x", "trim": float("nan"), "chosen": "x"},
+        {"pi_integral": 1e9, "trim": -1e9},
+    ],
+)
+def test_damaged_storage_does_not_stop_the_room_model(data):
+    model = RoomModel(data)
+    assert [e.tau_min for e in model.estimators] == [10.0, 25.0, 45.0, 75.0]
+    assert all(isfinite(v) for e in model.estimators for v in e.theta)
+    assert abs(model.trim) <= 40.0 and (model.pi_integral is None or abs(model.pi_integral) <= 100.0)
+    planner = ValvePlanner(model)
+    for step in range(60):  # it regulates and learns as if it were new
+        model.observe(step * 300.0, 20.0 + 0.01 * step, 5.0, 20.0, 60.0)
+        assert 0.0 <= planner.plan(step * 300.0, 20.0, 21.0, 5.0, 60.0) <= 100.0
+    assert RoomModel(model.as_dict()).as_dict() == model.as_dict()
+
+
+def test_a_delay_that_only_just_started_again_does_not_plan():
+    model, _planner, _log = simulate(4)
+    assert model.ready
+    in_use = model.best
+    fresh = next(e for e in model.estimators if e is not in_use)
+    fresh.restart()
+    fresh.learn([0.2, -15.0, 1.0], fresh.predict([0.2, -15.0, 1.0]))  # one lucky sample, a perfect fit
+    assert fresh.mse < in_use.mse
+    assert model.best is in_use
+    for estimator in model.estimators:
+        estimator.restart()
+    assert not model.ready  # nothing seasoned left: the simple regulator takes over
+
+
+def test_the_delay_in_use_only_changes_for_a_clearly_better_one():
+    # In a week of the real rooms the four delays fitted within a few percent of each other and the best
+    # one changed 26 to 52 times per room, each time with another radiator heat and another room to plan with
+    model, _planner, _log = simulate(4)
+    in_use = model.best
+    other = next(e for e in model.estimators if e is not in_use)
+    other.mse = in_use.mse * 0.95**2  # a little better
+    assert model.best is in_use
+    other.mse = in_use.mse * 0.85**2  # clearly better
+    assert model.best is other
+    assert RoomModel(model.as_dict()).best.tau_min == other.tau_min  # and the choice survives a restart
+
+
+def test_too_warm_the_correction_does_not_hold_the_valve_open():
+    # The correction is learned near the target only. Left acting out there, a night target 2 K lower
+    # kept the valve open on it for hours with nothing taking it back.
+    _model, planner, log = simulate(4)
+    t = log[-1][0]
+    planner.trim, planner.last_valve, planner._sent_at = 10.0, 10.0, t
+    for step in range(1, 13):
+        assert planner.plan(t + step * 300, 20.5, 18.0, 3.0, 58.0) == 0.0
+    assert planner.trim == 10.0  # kept for the time the room is back at the target
+    assert planner.plan(t + 13 * 300, 18.0, 18.0, 3.0, 58.0) >= 10.0

@@ -261,7 +261,8 @@ wieder, wenn der Raum unter das Nachtziel fällt. Das Gelernte bleibt über Neus
 erhalten, auch was der einfache Regler über die nötige Öffnung herausgefunden hat, und erscheint als Sensor *Ventilöffnung*, samt Kurve der nötigen Öffnung je Außentemperatur.
 
 Das Thermostat behält den Sollwert als Rückfall. Fällt der Raumfühler aus, bekommt es sein Ventil zurück und regelt
-selbst. Bei offenem Fenster, ausgeschalteter Heizung oder warmem Tag schließt das Ventil. Heizkörper ohne
+selbst, höchstens bis zur *Größten Ventilöffnung*. Eine kurze Lücke des Fühlers, etwa beim Neustart von Zigbee2MQTT, ist
+noch kein Ausfall: Bis zu 15 Minuten plant ThermGenie mit dem letzten Wert weiter. Bei offenem Fenster, ausgeschalteter Heizung oder warmem Tag schließt das Ventil. Heizkörper ohne
 Ventilsteuerung bleiben im Sollwert-Betrieb, beide Arten lassen sich in einem Raum mischen. Eingerichtet wird es unter
 *Einstellungen → Direktsteuerung*, die Ventil-Entitäten werden am Gerät erkannt.
 
@@ -269,8 +270,14 @@ Nimmt das Thermostat eine Raumtemperatur von außen an (beim TRVZB *Externe Temp
 Sicherheitsnetz für den Fall, dass Home Assistant ausfällt: ThermGenie schickt ihm die Raumtemperatur, bei einer
 Änderung ab 0,3 °C und sonst einmal pro Stunde, und stellt seinen Sollwert 2 °C über das Ziel. Im Alltag führt
 ThermGenie das Ventil, das Thermostat schließt nur, wenn der Raum deutlich zu warm wird. Schweigt Home Assistant,
-schließt es dann selbst, und nach zwei Stunden ohne neue Werte regelt es mit seinem eigenen Fühler weiter. Die seltenen
-Werte kosten kaum Batterie.
+schließt es dann selbst, und nach zwei Stunden ohne neue Werte regelt es mit seinem eigenen Fühler weiter. Fällt nur
+der Raumfühler aus, stellt ThermGenie das Thermostat sofort auf seinen eigenen Fühler um und nach der Rückkehr wieder
+zurück. Die seltenen Werte kosten kaum Batterie.
+
+Das Modell rechnet mit vier möglichen Trägheiten der Heizkörper nebeneinander und nutzt die, die den Raum am besten
+beschreibt. Gewechselt wird erst, wenn eine andere deutlich besser passt, damit die Planung nicht zwischen fast
+gleich guten hin und her springt. Eine kleine laufende Korrektur gleicht aus, was das Modell nicht weiß. Sie lernt
+nur in der Nähe des Ziels (innerhalb von 0,5 K): Ein Sprung des Ziels, etwa morgens, soll sie nicht aufziehen.
 
 **Werte im Sensor:** `control` zeigt, wer regelt (`pi` Anlernregler, `model` Modell, `closed` geschlossen,
 `device` Thermostat selbst). `heating_power`, `heat_loss` und `delay_min` beschreiben den Raum, `fit_k_per_h` wie genau
@@ -304,7 +311,8 @@ für jeden Moment, wie weit das Angenehme vom Profilwert entfernt liegt: Antwort
 Wetter und im selben Profil zählen am meisten, alte Antworten verblassen. Was heute gesagt wurde, wirkt sofort und
 klingt über einige Stunden ab, so dass ein einzelner fröstelnder Abend nicht die ganze Woche bestimmt. Ohne Rückmeldung
 kehrt das Gelernte langsam zum Profilwert zurück. Die Profile Komfort, Eco und so weiter bleiben und lernen jeweils
-mit. Auch im Thermostat-Betrieb lernt ThermGenie mit: ein von Hand verstellter Sollwert zählt als leise Rückmeldung.
+mit. Auch im Thermostat-Betrieb lernt ThermGenie mit: Wer den Sollwert eines Profils von Hand verstellt, gibt damit eine
+leise Rückmeldung zu diesem Profil. Weitere Schritte von Hand, ohne Profil, zählen nicht.
 
 **Nachfragen.** Nach einer Änderung fragt ThermGenie per Push nach, sobald der Raum etwa eine Stunde dort ist, wo die
 Antwort ihn hingeschickt hat, und das so lange, bis sich die Antworten zu einer Tageszeit einpendeln. Danach fragt es
@@ -377,7 +385,7 @@ Heizsperre löst sie nicht aus.
 ### Boost
 
 *Boost endet nach* legt fest, wann das Profil Boost auf Komfort zurückfällt. Bei 0 bleibt es, bis Sie es ändern. Details zeigen
-die Endzeit an.
+die Endzeit an. Sie gilt auch über einen Neustart von Home Assistant hinweg.
 
 ### Fenster
 
@@ -387,6 +395,10 @@ die Endzeit an.
 | Fenster zu, nach Verzögerung (Standard 30 s) | Regeln wie zuvor | Regeln wie zuvor |
 
 Kurzes Öffnen löst also nichts aus. Mehrere Kontakte fassen Sie vorab in einer Gruppe zusammen.
+
+Ist der Kontakt kurz nicht erreichbar, etwa beim Neustart von Zigbee2MQTT oder Home Assistant, gilt sein letzter Stand
+weiter: Ein offenes Fenster bleibt offen. Fehlt er länger als 30 Minuten, zählt das Fenster als geschlossen, damit ein
+Kontakt mit leerer Batterie den Raum nicht auskühlen lässt, und die Störung *Fensterkontakt nicht erreichbar* erscheint.
 
 ### Warme Tage
 
@@ -426,7 +438,8 @@ Startet die Kühlung vorausschauend, wenn es heiß ist und jemand auf dem Heimwe
 - Entfernung unter *Nur unter* (Standard 100 km)
 - Thermostat seit mindestens 30 Minuten aus, Fenster zu
 - Zuletzt verwendetes Profil ist Kühlen, oder die Sperre für [warme Tage](#warme-tage) ist aktiv
-- Uhrzeit zwischen *Frühestens um* und *Spätestens bis* (Standard 08:00 bis 20:00)
+- Uhrzeit zwischen *Frühestens um* und *Spätestens bis* (Standard 08:00 bis 20:00). Liegt das Ende vor dem Anfang, läuft
+  das Zeitfenster über Mitternacht
 - Letzter Start liegt mindestens 12 Stunden zurück
 
 Dann startet das Thermostat im Kühlen mit Profil Eco und meldet dies per Push. Springt das Klimagerät nicht an, erhalten Sie
@@ -522,7 +535,10 @@ Sie die Grenze oder die Wartezeit. In einem Raum mit Heizsperre löst ein offene
 
 | Ausfall | Verhalten |
 | --- | --- |
-| **Raumfühler** meldet nichts mehr | Die Geräte erhalten den Sollwert und regeln selbst. Binärsensor *Raumfühler ausgefallen*. |
+| **Raumfühler** fehlt kurz (bis 15 Minuten, etwa beim Neustart von Zigbee2MQTT) | Es wird mit dem letzten Wert weitergeregelt. Fehlt er direkt nach dem Start von Home Assistant noch, bleiben die Geräte so lange unverändert. Sobald er meldet, wird sofort geregelt. |
+| **Raumfühler** meldet nichts mehr | Die Geräte erhalten den Sollwert und regeln selbst, direkt gesteuerte Ventile höchstens bis zur *Größten Ventilöffnung*. Binärsensor *Raumfühler ausgefallen*. |
+| **Interner Fehler** in einem Schritt der Regelung | Nur dieser Schritt fällt aus, alle anderen und alle übrigen Geräte laufen weiter. Störung *Interner Fehler*, Einzelheiten im Home-Assistant-Protokoll. Bitte melden. |
+| **Fensterkontakt** nicht erreichbar | Bis 30 Minuten gilt sein letzter Stand, danach zählt das Fenster als geschlossen. Störung *Fensterkontakt nicht erreichbar*, bis er wieder meldet. |
 | **Feuchtefühler** meldet 12 Stunden nichts | Der Wert wird nicht mehr verwendet. Geregelt wird nach der Temperatur, Humidex und gefühlte Temperatur entfallen. |
 | **Außenfühler** meldet 12 Stunden nichts | Eine Warme-Tage-Sperre wird aufgehoben, bis er wieder meldet. |
 | **Ein Gerät** ist nicht erreichbar | Die übrigen laufen weiter. Kommt es zurück, wird es sofort angeglichen. |
@@ -530,9 +546,9 @@ Sie die Grenze oder die Wartezeit. In einem Raum mit Heizsperre löst ein offene
 | **Befehl** kommt nicht an (das Gerät meldet den neuen Sollwert nie zurück) | Nach drei Minuten wird er erneut gesendet. Nach drei erfolglosen Versuchen gilt das Gerät als *nimmt keine Befehle an*. |
 | **Antwort** in Thermal Wellbeing, während der Raumfühler schweigt | Sie wirkt für heute, wird aber nicht dauerhaft gelernt (Ausnahme *Raumfühler ausgefallen*). |
 
-Jede Störung (Raumfühler ausgefallen, Gerät nicht erreichbar, Gerät nimmt keine Befehle an, Ventil schließt nicht, Heizkörper wird nicht warm) schaltet den Binärsensor *Störung* ein (ein nicht erreichbares Gerät erst nach fünf Minuten, damit ein Neustart nicht rot aufleuchtet), Attribut `faults` mit der Liste. Die Karte zeigt sie rot auf der Kachel („Achtung: …“) und als Kasten im Popup. Für eigene Warnungen genügt eine Automation auf *Störung*.
+Jede Störung (Raumfühler ausgefallen, Fensterkontakt nicht erreichbar, Gerät nicht erreichbar, Gerät nimmt keine Befehle an, Ventil schließt nicht, Heizkörper wird nicht warm, interner Fehler) schaltet den Binärsensor *Störung* ein (ein nicht erreichbares Gerät erst nach fünf Minuten, damit ein Neustart nicht rot aufleuchtet), Attribut `faults` mit der Liste. Die Karte zeigt sie rot auf der Kachel („Achtung: …“) und als Kasten im Popup. Für eigene Warnungen genügt eine Automation auf *Störung*.
 
-*Heizkörper wird nicht warm* (Ventilsteuerung): Das Ventil steht seit einer Stunde mindestens halb offen, der Raum liegt mindestens 0,3 K unter dem Ziel und ist seitdem nicht um 0,1 K gestiegen. Meist ist der Vorlauf kalt (Heizung aus, Störung am Kessel) oder das Ventil klemmt. Unabhängig davon korrigiert die Ventilsteuerung schnell, wenn ein kalter Raum trotz geöffnetem Ventil nicht wärmer wird: Bei kleiner Öffnung gibt ein Ventil oft viel weniger Wärme, als das Modell erwartet.
+*Heizkörper wird nicht warm* (Ventilsteuerung): Das Ventil steht seit einer Stunde mindestens halb offen, der Raum liegt mindestens 0,3 K unter dem Ziel und ist seit seinem tiefsten Stand eine Stunde lang nicht um 0,1 K gestiegen. Kühlt der Raum trotz offenem Ventil immer weiter aus, kommt die Warnung nach zwei Stunden. Ist das Ventil selbst nicht erreichbar, plant die Ventilsteuerung so lange nicht weiter. Meist ist der Vorlauf kalt (Heizung aus, Störung am Kessel) oder das Ventil klemmt. Unabhängig davon korrigiert die Ventilsteuerung schnell, wenn ein kalter Raum trotz geöffnetem Ventil nicht wärmer wird: Bei kleiner Öffnung gibt ein Ventil oft viel weniger Wärme, als das Modell erwartet.
 
 *Größte Ventilöffnung* (Direktsteuerung, Standard 100 %): Für einen Heizkörper, der für seinen Raum sehr stark ist, etwa ein großer Heizkörper in einem kleinen Schlafzimmer. Der einfache Regler arbeitet dann nur im kleineren Bereich (bei 30 % wird aus „halb auf“ 15 %), und auch der gelernte Plan öffnet nie weiter. So kommt die Wärme in kleinen Schüben, und der Raum schießt nicht über, wenn der Fühler eine Änderung erst spät meldet. Die Warnung *Heizkörper wird nicht warm* richtet sich nach diesem Bereich.
 | **Home Assistant** startet neu | Betriebsart, Profile, I-Anteil und abgeschaltete Automatiken bleiben erhalten. Eine laufende Messphase der Optimierung geht verloren. |

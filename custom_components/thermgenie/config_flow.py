@@ -212,15 +212,19 @@ class _Steps:
 
     async def async_step_outdoor(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """No heating on warm days."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self._take(user_input, CONF_OUTDOOR)
-            return await self._after("outdoor")
+            if user_input[CONF_OUTDOOR_ON] >= user_input[CONF_OUTDOOR_OFF]:
+                errors["base"] = "outdoor_limits"  # the other way round the heating went off and on with every round
+            else:
+                self._take(user_input, CONF_OUTDOOR)
+                return await self._after("outdoor")
         schema = {
             self._opt(CONF_OUTDOOR): _entity(["sensor"]),
             self._def(CONF_OUTDOOR_OFF): _number(0, 40, 0.5, "°C"),
             self._def(CONF_OUTDOOR_ON): _number(0, 40, 0.5, "°C"),
         }
-        return self.async_show_form(step_id="outdoor", data_schema=vol.Schema(schema))
+        return self.async_show_form(step_id="outdoor", data_schema=vol.Schema(schema), errors=errors)
 
     async def async_step_presets(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """The preset temperatures, separately for heating and cooling."""
@@ -341,9 +345,13 @@ class _Steps:
 
     async def async_step_air(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """A fan that evens out the air, while heating and while cooling."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self._take(user_input, CONF_AIR_FAN, CONF_AIR_COMPARE)
-            return await self._after("air")
+            if user_input[CONF_AIR_OFF] >= user_input[CONF_AIR_ON]:
+                errors["base"] = "air_limits"
+            else:
+                self._take(user_input, CONF_AIR_FAN, CONF_AIR_COMPARE)
+                return await self._after("air")
         schema = {
             self._opt(CONF_AIR_FAN): _entity(["fan"]),
             self._def(CONF_AIR_HEAT): selector.BooleanSelector(),
@@ -353,7 +361,7 @@ class _Steps:
             self._def(CONF_AIR_ON): _number(0.5, 10, 0.5, "K"),
             self._def(CONF_AIR_OFF): _number(0, 10, 0.5, "K"),
         }
-        return self.async_show_form(step_id="air", data_schema=vol.Schema(schema))
+        return self.async_show_form(step_id="air", data_schema=vol.Schema(schema), errors=errors)
 
     async def async_step_valves(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Hold the devices against changes by hand and watch whether the valves close."""
@@ -587,4 +595,11 @@ class ThermGenieOptionsFlow(_Steps, OptionsFlow):
         return self.async_show_form(step_id="ai_review", data_schema=vol.Schema(schema), errors=errors, description_placeholders={"reason": self._reason or "-"})
 
     async def async_step_save(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        # The thermostat reads the data of the setup wizard with the options on top. A field emptied here
+        # is missing in the options, so the old value from the wizard came back from below: a window
+        # contact, an air conditioner or a sensor could not be taken out again. It leaves the data as well,
+        # in the same step as the options, so the thermostat is set up again only once.
+        kept = {key: value for key, value in self._entry.data.items() if key in self.values}
+        if kept != dict(self._entry.data):
+            self.hass.config_entries.async_update_entry(self._entry, data=kept, options=self.values)
         return self.async_create_entry(title="", data=self.values)

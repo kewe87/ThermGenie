@@ -236,9 +236,27 @@ class Routines:
         """Let a boost fall back to comfort after its time."""
         self._cancel_boost()
         minutes = self.conf[CONF_BOOST_MINUTES]
-        if preset != "boost" or not minutes:
-            return
+        if preset == "boost" and minutes:
+            self._end_boost_at(dt_util.utcnow() + timedelta(minutes=minutes))
 
+    @callback
+    def resume_boost(self, until: Any) -> None:
+        """Let a boost that was running before a restart end at its time.
+
+        The preset comes back with the restart, the clock that ends it did not: the room stayed on
+        boost until somebody noticed. A time that ran out in between ends it right away, a boost
+        without a time that was kept gets its full time once more.
+        """
+        minutes = self.conf[CONF_BOOST_MINUTES]
+        if self.climate.active_preset != "boost" or not minutes:
+            return
+        end = dt_util.parse_datetime(until) if isinstance(until, str) else None
+        if end is None or end.tzinfo is None:
+            end = dt_util.utcnow() + timedelta(minutes=minutes)
+        self._cancel_boost()
+        self._end_boost_at(end)
+
+    def _end_boost_at(self, until: datetime) -> None:
         @callback
         def _done(_now: datetime) -> None:
             self._boost_timer = None
@@ -246,10 +264,21 @@ class Routines:
             if self.climate.active_preset == "boost":
                 self.climate.hass.async_create_task(self.climate.async_set_preset_mode("comfort"))
 
-        self._boost_timer = async_call_later(self.climate.hass, minutes * 60, _done)
-        self._boost_until = dt_util.utcnow() + timedelta(minutes=minutes)
+        self._boost_timer = async_call_later(self.climate.hass, max(0.0, (until - dt_util.utcnow()).total_seconds()), _done)
+        self._boost_until = until
 
     # Every cycle
+
+    @callback
+    def resume_cycle(self, seen: datetime) -> None:
+        """Let the first round after a restart look back to when the thermostat was last seen.
+
+        The wake-up moment is found between two rounds. Without a round before it the first one
+        after a start found nothing, and a restart at the wrong minute left the room on eco for
+        that morning. After a long break the moment is old news and stays so.
+        """
+        if timedelta(0) <= dt_util.utcnow() - seen <= FIXED_GRACE:
+            self._last_cycle = seen
 
     async def async_cycle(self, now: datetime) -> None:
         """Run the routines that look at the clock or at how long something has lasted."""
@@ -377,7 +406,9 @@ class Routines:
         local = dt_util.as_local(now)
         start_h, start_m = _clock(self.conf[CONF_GUARD_FROM])
         end_h, end_m = _clock(self.conf[CONF_GUARD_UNTIL])
-        if not (start_h, start_m) <= (local.hour, local.minute) < (end_h, end_m):
+        start, end, clock = (start_h, start_m), (end_h, end_m), (local.hour, local.minute)
+        # A window that ends before it starts runs over midnight
+        if not (start <= clock < end if start <= end else clock >= start or clock < end):
             return
         if self.guard_last is not None and now.timestamp() - self.guard_last < GUARD_COOLDOWN_SEC:
             return

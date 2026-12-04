@@ -112,7 +112,7 @@ class OvershootSensor(_Learned):
 
     @property
     def native_value(self) -> float | None:
-        return self._last["overshoot"] if self._last else None
+        return self._last.get("overshoot") if self._last else None
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -126,7 +126,7 @@ class BrakeFactorSensor(_Learned):
 
     @property
     def native_value(self) -> float:
-        return self._last["factor"] if self._last else 1.0
+        return self._last.get("factor", 1.0) if self._last else 1.0
 
     @property
     def extra_state_attributes(self) -> dict:

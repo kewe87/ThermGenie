@@ -285,3 +285,28 @@ def test_a_bump_right_after_an_answer_brings_that_answer_back():
     if learner.checking is not None:
         learner.explain("mistake", Moment(m.now + 90, 19.0, False, 5.0, "heat_comfort", 21.0))
         assert [a.as_dict() for a in learner.answers] == kept
+
+
+def test_the_reason_for_an_unusual_answer_still_counts_after_a_restart():
+    import json
+
+    learner = FeelLearner()
+    for day in range(4):
+        learner.feel("good", 21.0, 21.0, Moment(1_800_000_000 + day * 86400, 19.0, False, 5.0, "heat_comfort", 21.0))
+    # The clock does not tick in whole seconds, the answers are kept in whole seconds
+    m = Moment(1_800_000_000 + 4 * 86400 + 0.643, 19.0, False, 5.0, "heat_comfort", 21.0)
+    learner.feel("cold", 21.0, 21.0, m)
+    assert learner.checking is not None
+    again = FeelLearner(json.loads(json.dumps(learner.as_dict())))
+    assert again.explain("sport", Moment(m.now + 60, 19.0, False, 5.0, "heat_comfort", 21.0))
+    assert again.answers[-1].weight == 0.0 and again.answers[-1].reason == "sport"
+
+
+def test_setpoints_changed_by_hand_without_a_preset_are_not_kept_any_more():
+    # Until 0.8.12 each of them was measured from the value set before it, not from anything fixed
+    kept = {"answers": [
+        {"t": 1, "h": 9.0, "we": False, "o": 0.0, "p": "heat_none", "d": -0.5, "w": 0.4},
+        {"t": 2, "h": 9.0, "we": False, "o": 0.0, "p": "heat_comfort", "d": -0.5, "w": 0.4},
+        {"t": 3, "h": 9.0, "we": False, "o": 0.0, "p": "heat_none", "d": 1.0, "w": 1.0},
+    ]}
+    assert [(a.preset, a.weight) for a in FeelLearner(kept).answers] == [("heat_comfort", 0.4), ("heat_none", 1.0)]

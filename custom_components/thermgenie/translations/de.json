@@ -131,7 +131,9 @@
       "no_device": "Bitte mindestens ein Heizgerät oder eine Klimaanlage auswählen.",
       "cooler_is_heater": "Ein Gerät kann nicht gleichzeitig Heizgerät und Klimaanlage sein.",
       "too_many_heaters": "Es sind höchstens 6 Heizgeräte je Thermostat möglich.",
-      "frost_limits": "Das Ende des Frostschutzes muss über seinem Beginn liegen."
+      "frost_limits": "Das Ende des Frostschutzes muss über seinem Beginn liegen.",
+      "outdoor_limits": "„Sperre aufheben unter“ muss unter „Heizung sperren über“ liegen.",
+      "air_limits": "„Ausschalten unter Unterschied“ muss unter „Einschalten ab Unterschied“ liegen."
     },
     "abort": {
       "already_configured": "Ein Thermostat mit diesem Namen gibt es bereits."
@@ -517,7 +519,9 @@
       "too_many_heaters": "Es sind höchstens 6 Heizgeräte je Thermostat möglich.",
       "frost_limits": "Das Ende des Frostschutzes muss über seinem Beginn liegen.",
       "ai_failed": "Die KI hat nicht geantwortet. Details stehen im Log.",
-      "ai_empty": "Die KI hatte keine brauchbaren Vorschläge."
+      "ai_empty": "Die KI hatte keine brauchbaren Vorschläge.",
+      "outdoor_limits": "„Sperre aufheben unter“ muss unter „Heizung sperren über“ liegen.",
+      "air_limits": "„Ausschalten unter Unterschied“ muss unter „Einschalten ab Unterschied“ liegen."
     }
   },
   "selector": {

@@ -4,6 +4,7 @@ const TEXT = {
   en: {
     off: "Off", heat: "Heat", cool: "Cool", dry: "Dry", fan_only: "Fan",
     heating: "Heating", cooling: "Cooling", drying: "Drying", fan: "Fan running", idle: "Holding",
+    unavailable: "Unavailable",
     frost: "Frost", eco: "Eco", comfort: "Comfort", boost: "Boost",
     locked: "Off · heating lock", frostActive: "Frost protection up to {off}",
     window: "Window open",
@@ -12,6 +13,7 @@ const TEXT = {
     attention: "Attention", faultTitle: "Fault: the room is not regulated as it should",
     fault_sensor: "Room sensor failed", fault_device: "{device} not reachable", fault_command: "{device} does not take commands",
     fault_valve: "Valve {device} does not close", fault_room: "A valve is open although it is not heating", fault_no_heat: "Radiator does not get warm",
+    fault_internal: "Internal error, see the Home Assistant log", fault_window: "Window contact not reachable",
     faultHint: "Until this is fixed the room may get too cold or too warm.", r_sensor: "Room sensor failed",
     reported: "Last sensor report",
     deviceDown: "not reachable", room: "Room", target: "Target", now: "now",
@@ -41,6 +43,7 @@ const TEXT = {
   de: {
     off: "Aus", heat: "Heizen", cool: "Kühlen", dry: "Trocknen", fan_only: "Lüfter",
     heating: "Heizt", cooling: "Kühlt", drying: "Trocknet", fan: "Lüfter läuft", idle: "Hält",
+    unavailable: "Nicht erreichbar",
     frost: "Frost", eco: "Eco", comfort: "Komfort", boost: "Boost",
     locked: "Aus · Heizsperre", frostActive: "Frostschutz bis {off}",
     window: "Fenster offen",
@@ -49,6 +52,7 @@ const TEXT = {
     attention: "Achtung", faultTitle: "Störung: der Raum wird nicht richtig geregelt",
     fault_sensor: "Raumfühler ausgefallen", fault_device: "{device} nicht erreichbar", fault_command: "{device} nimmt keine Befehle an",
     fault_valve: "Ventil {device} schließt nicht", fault_room: "Ein Ventil ist offen, obwohl nicht geheizt wird", fault_no_heat: "Heizkörper wird nicht warm",
+    fault_internal: "Interner Fehler, siehe Home-Assistant-Protokoll", fault_window: "Fensterkontakt nicht erreichbar",
     faultHint: "Bis das behoben ist, kann es im Raum zu kalt oder zu warm werden.", r_sensor: "Raumfühler ausgefallen",
     reported: "Letzte Fühlermeldung",
     deviceDown: "nicht erreichbar", room: "Raum", target: "Soll", now: "jetzt",
@@ -187,6 +191,8 @@ function faults(hass, state) {
 
 function describe(hass, state) {
   const a = state.attributes;
+  // While Home Assistant starts the thermostat is not there yet: say so instead of "holding"
+  if (["unavailable", "unknown"].includes(state.state)) return { key: "unavailable", icon: "mdi:cloud-off-outline", label: text(hass, "unavailable"), tone: "off" };
   if (a.frost_active) return { key: "frost", icon: "mdi:snowflake-alert", label: a.wellbeing ? text(hass, "frostWell") : text(hass, "frostActive", { off: degrees(hass, a.lock_frost_off) }), tone: "heat" };
   if (a.heat_lock && state.state === "off") return { key: "lock", icon: "mdi:lock", label: text(hass, "locked"), tone: "off" };
   if (a.blocked_by === "window") return { key: "window", icon: "mdi:window-open-variant", label: text(hass, "window"), tone: "warn" };
@@ -444,9 +450,10 @@ class ThermGeniePopup extends HTMLElement {
   }
 
   build() {
-    const a = this.state.attributes;
-    this.low = a.min_temp;
-    this.high = a.max_temp;
+    // Opened while the thermostat is away its limits are missing, the dial would be drawn from nothing
+    const a = this.state?.attributes || {};
+    this.low = Number.isFinite(a.min_temp) ? a.min_temp : 5;
+    this.high = Number.isFinite(a.max_temp) && a.max_temp > this.low ? a.max_temp : 30;
     this.shadowRoot.innerHTML = `
       <style>${SHARED_CSS}${POPUP_CSS}</style>
       <div id="backdrop"></div>

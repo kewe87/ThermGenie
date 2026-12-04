@@ -131,7 +131,9 @@
       "no_device": "Please choose at least one heater or an air conditioner.",
       "cooler_is_heater": "A device cannot be heater and air conditioner at once.",
       "too_many_heaters": "A thermostat can have at most 6 heaters.",
-      "frost_limits": "The end of frost protection must be above its start."
+      "frost_limits": "The end of frost protection must be above its start.",
+      "outdoor_limits": "\"Release below\" must be lower than \"Block heating above\".",
+      "air_limits": "\"Stop below a difference of\" must be lower than \"Start at a difference of\"."
     },
     "abort": {
       "already_configured": "A thermostat with this name already exists."
@@ -517,7 +519,9 @@
       "too_many_heaters": "A thermostat can have at most 6 heaters.",
       "frost_limits": "The end of frost protection must be above its start.",
       "ai_failed": "The AI did not answer. See the log for details.",
-      "ai_empty": "The AI had no usable suggestions."
+      "ai_empty": "The AI had no usable suggestions.",
+      "outdoor_limits": "\"Release below\" must be lower than \"Block heating above\".",
+      "air_limits": "\"Stop below a difference of\" must be lower than \"Start at a difference of\"."
     }
   },
   "selector": {

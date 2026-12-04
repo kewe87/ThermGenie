@@ -261,7 +261,8 @@ night target. What was learned survives restarts, also what the simple regulator
 including a curve of the opening needed per outdoor temperature.
 
 The thermostat keeps the setpoint as a fallback. If the room sensor fails, it gets its valve back and regulates on its
-own. With an open window, heating off or a warm day the valve closes. Radiators without valve control stay in setpoint
+own, at most up to the *Largest valve opening*. A short gap of the sensor, for example while Zigbee2MQTT restarts, is
+not a failure yet: for up to 15 minutes ThermGenie goes on planning with the last value. With an open window, heating off or a warm day the valve closes. Radiators without valve control stay in setpoint
 mode, and both kinds can be mixed in one room. It is set up under *Settings → Direct drive*, the valve entities are
 found on the device.
 
@@ -269,7 +270,13 @@ If the thermostat takes a room temperature from outside (on the TRVZB *External 
 net for the case Home Assistant stops: ThermGenie sends it the room temperature, on a change of 0.3 °C or more and else
 once an hour, and sets its setpoint 2 °C above the target. Day to day ThermGenie drives the valve, the thermostat only
 closes when the room gets clearly too warm. Should Home Assistant go silent, it closes on its own, and after two hours
-without new values it goes on with its own sensor. The rare values cost hardly any battery.
+without new values it goes on with its own sensor. If only the room sensor fails, ThermGenie switches the thermostat to
+its own sensor at once and back again when the room sensor returns. The rare values cost hardly any battery.
+
+The model reckons with four possible delays of the radiators side by side and uses the one that describes the room
+best. It only changes to another when that one fits clearly better, so the plan does not jump between delays that are
+almost equally good. A small running correction makes up for what the model does not know. It only learns near the
+target (within 0.5 K): a jump of the target, in the morning for example, must not wind it up.
 
 **Values of the sensor:** `control` tells who regulates (`pi` learning regulator, `model` the model, `closed` closed,
 `device` the thermostat itself). `heating_power`, `heat_loss` and `delay_min` describe the room, `fit_k_per_h` how well
@@ -302,7 +309,8 @@ From that it knows for every moment how far the comfortable temperature lies fro
 in similar weather and under the same preset count most, old answers fade. What was said today counts at once and fades
 out over a few hours, so a single chilly evening does not decide the whole week. Without answers, what was learned
 slowly goes back to the preset. The presets Comfort, Eco and so on stay and learn along. In the thermostat mode
-ThermGenie learns as well: a setpoint changed by hand counts as a quiet answer.
+ThermGenie learns as well: changing the setpoint of a preset by hand is a quiet answer about that preset. Further steps
+by hand, without a preset, do not count.
 
 **Asking.** After a change ThermGenie asks by push once the room has been where the answer sent it for about an hour,
 until the answers around a time of day settle. Then it no longer asks there. It does not ask with the window open, and
@@ -374,7 +382,7 @@ the road stays. **It also switches the heating on if the thermostat was off.** I
 ### Boost
 
 *Boost ends after* decides when the Boost preset falls back to Comfort. At 0 it stays until you change it. The details show the end
-time.
+time. It also holds across a restart of Home Assistant.
 
 ### Windows
 
@@ -384,6 +392,10 @@ time.
 | Window closed, after a delay (default 30 s) | Regulates as before | Regulates as before |
 
 A brief opening therefore triggers nothing. Combine several contacts in a group beforehand.
+
+If the contact cannot be reached for a moment, for example while Zigbee2MQTT or Home Assistant restarts, its last state
+stays: an open window stays open. If it is away for more than 30 minutes, the window counts as closed, so that a contact
+with an empty battery does not let the room cool down, and the fault *Window contact not reachable* appears.
 
 ### Warm days
 
@@ -423,7 +435,8 @@ Starts cooling ahead of time when it is hot and someone is on the way home. It n
 - Distance below *Only below* (default 100 km)
 - Thermostat off for at least 30 minutes, window closed
 - Last used preset group is cooling, or the [warm days](#warm-days) block is active
-- Time between *Not before* and *Not after* (default 08:00 to 20:00)
+- Time between *Not before* and *Not after* (default 08:00 to 20:00). If the end lies before the start, the time window
+  runs over midnight
 - Last start at least 12 hours ago
 
 The thermostat then starts in cool mode with the Eco preset and reports this by push. If the air conditioner does not start, you
@@ -516,7 +529,10 @@ the limit or the waiting time. In a room with a heating lock, an open valve trig
 
 | Failure | Behavior |
 | --- | --- |
-| **Room sensor** goes silent | The devices receive the target and regulate themselves. Binary sensor *Room sensor failed*. |
+| **Room sensor** is missing for a moment (up to 15 minutes, for example while Zigbee2MQTT restarts) | Regulation goes on with the last value. If it is still missing right after Home Assistant started, the devices are left as they are. As soon as it reports, the room is regulated at once. |
+| **Room sensor** goes silent | The devices receive the target and regulate themselves, directly driven valves at most up to the *Largest valve opening*. Binary sensor *Room sensor failed*. |
+| **Internal error** in one step of the regulation | Only that step is skipped, all others and all other devices keep running. Fault *Internal error*, details in the Home Assistant log. Please report it. |
+| **Window contact** not reachable | For up to 30 minutes its last state stays, after that the window counts as closed. Fault *Window contact not reachable* until it reports again. |
 | **Humidity sensor** silent for 12 hours | The value is not used any more. The room is regulated on temperature, humidex and felt temperature are dropped. |
 | **Outdoor sensor** silent for 12 hours | A warm-day block is lifted until it reports again. |
 | **One device** cannot be reached | The others keep running. When it returns, it is brought in line at once. |
@@ -524,9 +540,9 @@ the limit or the waiting time. In a room with a heating lock, an open valve trig
 | **A command** gets lost (the device never reports the new setpoint back) | It is sent again after three minutes. After three tries without an answer the device counts as *does not take commands*. |
 | **An answer** in Thermal Wellbeing while the room sensor is silent | It acts for today but is not learned for later (exception *Room sensor failed*). |
 
-Every fault (room sensor failed, device not reachable, device does not take commands, valve does not close, radiator does not get warm) turns on the binary sensor *Fault* (a device that cannot be reached only after five minutes, so a restart does not flash red), attribute `faults` with the list. The card shows it in red on the tile ("Attention: …") and as a box in the popup. For your own warnings an automation on *Fault* is enough.
+Every fault (room sensor failed, window contact not reachable, device not reachable, device does not take commands, valve does not close, radiator does not get warm, internal error) turns on the binary sensor *Fault* (a device that cannot be reached only after five minutes, so a restart does not flash red), attribute `faults` with the list. The card shows it in red on the tile ("Attention: …") and as a box in the popup. For your own warnings an automation on *Fault* is enough.
 
-*Radiator does not get warm* (valve control): the valve has stood at least half open for an hour, the room is at least 0.3 K below the target and has not risen by 0.1 K since. Mostly the flow is cold (heating off, boiler fault) or the valve is stuck. Apart from that, valve control corrects quickly when a cold room does not warm although the valve is open: at a small opening a valve often gives far less heat than the model expects.
+*Radiator does not get warm* (valve control): the valve has stood at least half open for an hour, the room is at least 0.3 K below the target and has not risen by 0.1 K in the hour since its lowest point. A room that keeps cooling although the valve is open raises the warning after two hours. While the valve itself cannot be reached, valve control stops planning. Mostly the flow is cold (heating off, boiler fault) or the valve is stuck. Apart from that, valve control corrects quickly when a cold room does not warm although the valve is open: at a small opening a valve often gives far less heat than the model expects.
 
 *Largest valve opening* (direct drive, default 100 %): for a radiator that is very strong for its room, such as a big radiator in a small bedroom. The simple regulator then works within the smaller range only (at 30 %, "half open" becomes 15 %), and the learned plan never opens further either. Heat comes in small bursts, and the room does not overshoot when the sensor reports a change late. The warning *Radiator does not get warm* follows this range.
 | **Home Assistant** restarts | Mode, presets, I part and routines switched off stay. A running measurement of the optimization is lost. |

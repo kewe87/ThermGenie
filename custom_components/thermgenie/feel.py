@@ -128,6 +128,9 @@ class FeelLearner:
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         data = data or {}
         self.answers = [Answer.from_dict(a) for a in data.get("answers", [])]
+        # Setpoints changed by hand without a preset were kept until 0.8.12, each measured from the value
+        # set before it. They say nothing about the room and would shift Thermal Wellbeing.
+        self.answers = [a for a in self.answers if not (a.weight == SOFT and a.preset.endswith("_none"))]
         self.day_form = float(data.get("day_form", 0.0))
         self.day_form_at: float | None = data.get("day_form_at")
         self.ask_at: float | None = data.get("ask_at")
@@ -255,7 +258,9 @@ class FeelLearner:
         self.checking = None
         if reason == "normal":
             self.special = self.special_until = None  # the visit is over
-        if check is None or m.now - check["at"] > CHECK_SEC or not self.answers or self.answers[-1].time != check["at"]:
+        # The answers are kept in whole seconds, the moment of the question is not: after a restart the
+        # two never matched exactly and the reason was thrown away
+        if check is None or m.now - check["at"] > CHECK_SEC or not self.answers or abs(self.answers[-1].time - check["at"]) >= 1:
             return False
         if reason == "normal":
             return True

@@ -4,7 +4,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from homeassistant.config_entries import SOURCE_USER
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.core import SupportsResponse
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.const import EntityCategory
@@ -12,7 +12,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er, 
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed, mock_restore_cache
 
 from custom_components.thermgenie.climate import ThermGenieClimate
 from custom_components.thermgenie.const import DOMAIN
@@ -280,14 +280,63 @@ async def test_silent_outdoor_sensor_lifts_the_warm_day_block(hass, radio, freez
     assert hass.states.get(ENTITY).attributes["blocked_by"] is None
 
 
-async def test_silent_sensor_falls_back_to_the_plain_target(hass, radio):
+async def _later(hass, freezer, minutes):
+    freezer.tick(timedelta(minutes=minutes))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def test_silent_sensor_falls_back_to_the_plain_target(hass, radio, freezer):
     devices(hass)
     hass.states.async_set(SENSOR, "unavailable")
     await setup(hass)
     await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    # Right after the start the sensor is simply not there yet: nothing is decided without it
+    assert radio.setpoints(KU) == [] and radio.setpoints(WZ) == []
+    assert hass.states.get(ENTITY).attributes["sensor_stale"] is False
+    await _later(hass, freezer, 16)
     assert radio.setpoints(KU)[-1] == 21.0
     assert radio.setpoints(WZ)[-1] == 20.5
     assert hass.states.get(ENTITY).attributes["sensor_stale"] is True
+
+
+async def test_a_sensor_arriving_after_the_start_is_used_at_once(hass, radio, freezer):
+    devices(hass)
+    hass.states.async_set(SENSOR, "unavailable")
+    await setup(hass)
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    assert radio.setpoints(KU) == []
+    hass.states.async_set(SENSOR, "20.0")  # no waiting for the next round
+    await hass.async_block_till_done()
+    assert radio.setpoints(KU) != []
+    assert hass.states.get(ENTITY).attributes["sensor_stale"] is False
+
+
+async def test_a_sensor_away_for_a_moment_is_no_outage(hass, radio, freezer):
+    # Bedroom 4 Dec 07:09: Zigbee2MQTT started again, the thermostat was back a moment before the room
+    # sensor, the room counted as without a sensor and the valve was handed to the device wide open
+    devices(hass)
+    valves(hass)
+    hass.states.async_set(SENSOR, "19.0")
+    entry = await setup(hass, valve_control={WZ: OPEN_WZ})
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    planned = (radio.numbers(OPEN_WZ)[-1], radio.numbers(CLOSE_WZ)[-1])
+    assert planned == (100.0, 0.0)  # a cold room: wide open, and not left to the device
+    setpoint = radio.setpoints(WZ)[-1]
+    radio.calls.clear()
+    hass.states.async_set(SENSOR, "unavailable")
+    hass.states.async_set(WZ, "unavailable")
+    await hass.async_block_till_done()
+    hass.states.async_set(WZ, "heat", {"hvac_modes": ["off", "heat"], "min_temp": 4.5, "max_temp": 30.5})  # the device is back first
+    await hass.async_block_till_done()
+    await entry.runtime_data.climate.async_regulate_now()
+    assert hass.states.get(ENTITY).attributes["sensor_stale"] is False
+    assert 100.0 not in radio.numbers(CLOSE_WZ)  # the plan still holds the valve
+    assert (float(hass.states.get(OPEN_WZ).state), float(hass.states.get(CLOSE_WZ).state)) == planned
+    assert set(radio.setpoints(WZ)) <= {setpoint}
+    await _later(hass, freezer, 16)  # still gone: now it is an outage
+    assert hass.states.get(ENTITY).attributes["sensor_stale"] is True
+    assert (radio.numbers(OPEN_WZ)[-1], radio.numbers(CLOSE_WZ)[-1]) == (100.0, 100.0)
 
 
 async def test_open_window_goes_to_frost_after_the_delay_and_back(hass, radio):
@@ -334,6 +383,44 @@ async def test_after_airing_the_room_warms_up_gently(hass, radio, freezer):
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
     assert hass.states.get(ENTITY).attributes["recovering"] is False
+
+
+async def test_in_wellbeing_the_target_drifting_by_half_a_degree_does_not_end_the_gentle_warm_up(hass, radio):
+    # Living room 3 Dec 17:47: aired down to 19.2 for a target of 22; 6.6 minutes later an answer to the
+    # feeling question raised the learned target to 22.5, the gentle way back ended and the valve opened
+    # to 70 %. The hour of the day moves the target the same way
+    devices(hass)
+    hass.states.async_set(SENSOR, "19.2")
+    entry = await setup(hass)
+    await service(hass, "set_temperature", temperature=22.0, hvac_mode="heat")
+    climate = entry.runtime_data.climate
+    climate.wellbeing = True
+    now = dt_util.utcnow()
+    climate._start_recovery(now)
+    assert climate.recovering
+    climate._profiles["heat"]["target"] = 22.5  # what feels right moved on
+    assert climate._control_target(now + timedelta(minutes=7)) < 20.0
+    assert climate.recovering
+    await climate.async_feel("cold")  # an answer is a new wish: it ends the gentle way
+    assert not climate.recovering
+
+
+async def test_the_gentle_warm_up_after_airing_survives_a_restart(hass, radio):
+    # Bath 27 Nov 18:07 and living room 28 Nov 10:14: a restart in the middle of the way back ended
+    # it, and the room was chased at full power right after the cold air
+    devices(hass)
+    hass.states.async_set(SENSOR, "18.0")
+    entry = await setup(hass)
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    climate = entry.runtime_data.climate
+    now = dt_util.utcnow()
+    climate._start_recovery(now)
+    climate.async_write_ha_state()
+    saved = hass.states.get(ENTITY)
+    climate._aired = None  # what a restart forgets
+    climate._restore(saved)
+    assert climate.recovering
+    assert climate._control_target(now + timedelta(minutes=30)) < 19.0
 
 
 async def test_warm_day_blocks_heating_only_after_the_hold_time(hass, radio, freezer):
@@ -988,6 +1075,30 @@ async def test_the_room_model_learns_from_what_the_valve_reports_not_from_what_w
     assert seen == [5.0]
 
 
+async def test_a_valve_out_of_reach_does_not_wind_up_the_plan(hass, radio):
+    # Bath 3 Dec 01:31-05:25: Zigbee2MQTT lost the valve, the plan went on from 15 to 80 %, its
+    # correction and the PI sum grew for four hours with nothing reaching the radiator, and when the
+    # valve came back it opened wide on what had piled up
+    devices(hass)
+    valves(hass)
+    hass.states.async_set(SENSOR, "19.0")
+    entry = await setup(hass, valve_control={WZ: OPEN_WZ})
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    climate = entry.runtime_data.climate
+    planner = climate._planner
+    kept = planner.last_valve
+    plans = []
+    original = type(planner).plan
+    with patch.object(type(planner), "plan", lambda self, *args, **kw: plans.append(args) or original(self, *args, **kw)):
+        hass.states.async_set(OPEN_WZ, "unavailable")
+        await climate.async_regulate_now()
+        assert plans == []
+        assert planner.last_valve == kept and planner.last_time is None
+        hass.states.async_set(OPEN_WZ, str(kept))  # back: the plan goes on from where the valve is
+        await climate.async_regulate_now()
+        assert len(plans) == 1
+
+
 async def test_valve_control_closes_the_valve_when_off_or_the_window_opens(hass, radio):
     devices(hass)
     valves(hass)
@@ -998,16 +1109,62 @@ async def test_valve_control_closes_the_valve_when_off_or_the_window_opens(hass,
     assert (radio.numbers(OPEN_WZ)[-1], radio.numbers(CLOSE_WZ)[-1]) == (0.0, 100.0)
 
 
-async def test_valve_control_hands_the_valve_back_when_the_sensor_is_gone(hass, radio):
+async def test_valve_control_hands_the_valve_back_when_the_sensor_is_gone(hass, radio, freezer):
     devices(hass)
     valves(hass)
     hass.states.async_set(SENSOR, "19.0")
     await setup(hass, valve_control={WZ: OPEN_WZ})
     await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
     hass.states.async_set(SENSOR, "unavailable")
+    await _later(hass, freezer, 16)
     await service(hass, "set_temperature", temperature=21.5)
     assert (radio.numbers(OPEN_WZ)[-1], radio.numbers(CLOSE_WZ)[-1]) == (100.0, 100.0)
     assert radio.setpoints(WZ)[-1] == 21.0
+
+
+async def test_a_valve_handed_back_stays_within_its_largest_opening(hass, radio, freezer):
+    # Bedroom: a radiator far too strong for the room, held at 30 %. With the sensor gone for 18 hours
+    # on 3 Dec the device got the valve at 100 %.
+    devices(hass)
+    valves(hass)
+    hass.states.async_set(SENSOR, "19.0")
+    await setup(hass, valve_control={WZ: OPEN_WZ}, valve_max=30.0)
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    hass.states.async_set(SENSOR, "unavailable")
+    await _later(hass, freezer, 16)
+    assert hass.states.get(ENTITY).attributes["sensor_stale"] is True
+    assert (radio.numbers(OPEN_WZ)[-1], radio.numbers(CLOSE_WZ)[-1]) == (30.0, 100.0)
+    assert max(radio.numbers(OPEN_WZ)) <= 30.0
+
+
+async def test_one_failing_step_does_not_stop_the_round(hass, radio, freezer):
+    # An error of our own ended the round where it happened, every round again: the valves behind it
+    # got no command, nothing was learned and only the log knew
+    devices(hass)
+    valves(hass)
+    hass.states.async_set(SENSOR, "19.0")
+    entry = await setup(hass, valve_control={WZ: OPEN_WZ})
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    climate = entry.runtime_data.climate
+    original = ThermGenieClimate._wanted
+
+    def _broken(self, device, *args):
+        if device.entity_id == KU:
+            raise RuntimeError("bug")
+        return original(self, device, *args)
+
+    radio.calls.clear()
+    with patch.object(ThermGenieClimate, "_wanted", _broken), patch.object(type(climate.routines), "async_cycle", side_effect=RuntimeError("bug")), patch.object(ThermGenieClimate, "_track_valves") as learned:
+        await service(hass, "set_temperature", temperature=22.0)
+        assert radio.setpoints(WZ) != [] and radio.setpoints(KU) == []  # the other radiator still gets its command
+        assert radio.numbers(OPEN_WZ) != []  # and the valve behind it too
+        await _later(hass, freezer, 6)
+        assert learned.called  # the steps after the broken one still run
+        assert {"kind": "internal"} in hass.states.get(ENTITY).attributes["faults"]
+        assert hass.states.get("binary_sensor.wohnbereich_fault").state == "on"
+    await _later(hass, freezer, 6)
+    assert hass.states.get(ENTITY).attributes["faults"] == []
+    assert radio.setpoints(KU) != []  # the radiator left out gets its command again
 
 
 async def test_valve_control_settings_find_the_valve_of_the_device(hass, radio):
@@ -1170,7 +1327,7 @@ async def test_the_knob_is_locked_in_the_thermostat_mode_and_free_in_wellbeing(h
     assert hass.states.get("switch.wz_child_lock").state == "off"
 
 
-async def test_safety_net_gives_the_valve_the_room_temperature_and_a_setpoint_above_the_target(hass, radio):
+async def test_safety_net_gives_the_valve_the_room_temperature_and_a_setpoint_above_the_target(hass, radio, freezer):
     registry = er.async_get(hass)
     device_registry = dr.async_get(hass)
     config = MockConfigEntry(domain="mqtt")
@@ -1208,6 +1365,22 @@ async def test_safety_net_gives_the_valve_the_room_temperature_and_a_setpoint_ab
     hass.states.async_set(SENSOR, "19.5")
     await service(hass, "set_temperature", temperature=21.0)
     assert radio.numbers("number.wz_external_temperature_input")[-1] == 19.5
+    # The room sensor fails: the device must not go on judging on the last room temperature it got,
+    # which no longer moves. By itself it only falls back to its own sensor after two hours.
+    hass.states.async_set(SENSOR, "unavailable")
+    await _later(hass, freezer, 6)
+    assert chosen == ["remote_temperature"]  # a short gap changes nothing
+    await _later(hass, freezer, 12)
+    assert hass.states.get(ENTITY).attributes["sensor_stale"] is True
+    assert chosen == ["remote_temperature", "local_temperature"]
+    assert radio.setpoints(WZ)[-1] == 20.5  # the plain target with its offset, on the device's own sensor
+    # Back again: first the fresh room temperature, then the device listens to it
+    radio.calls.clear()
+    hass.states.async_set(SENSOR, "20.0")
+    await hass.async_block_till_done()
+    assert radio.numbers("number.wz_external_temperature_input") == [20.0]
+    assert chosen[-1] == "remote_temperature"
+    assert radio.setpoints(WZ)[-1] == 22.5
 
 
 async def _unusual_setup(hass):
@@ -1334,3 +1507,221 @@ async def test_a_device_away_for_a_moment_is_no_fault(hass, radio, freezer):
     await _cycle(hass, freezer, minutes=5)
     assert [f["kind"] for f in hass.states.get(ENTITY).attributes["faults"]] == ["device"]
 
+
+
+async def test_a_field_emptied_in_the_settings_stays_empty_after_saving(hass, radio):
+    # What the setup wizard stored stays in the data of the entry. The settings only wrote the options,
+    # so a window contact, an air conditioner or an outdoor sensor taken out there came back from below
+    devices(hass)
+    entry = await setup(hass)
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    await _page(hass, flow, "devices")
+    await hass.config_entries.options.async_configure(flow["flow_id"], {"temperature_sensor": SENSOR, "heaters": [KU]})
+    await _page(hass, flow, "outdoor")
+    await hass.config_entries.options.async_configure(flow["flow_id"], {"outdoor_off_above": 20, "outdoor_on_below": 17})
+    await _page(hass, flow, "save")
+    await hass.async_block_till_done()
+    conf = entry.runtime_data.climate.conf
+    assert conf.get("window_sensor") is None
+    assert conf.get("cooler") is None
+    assert conf.get("outdoor_sensor") is None
+    assert conf["heaters"] == [KU]
+    # and the settings do not offer the old values again
+    again = await hass.config_entries.options.async_init(entry.entry_id)
+    assert "summer" not in again["menu_options"]
+
+
+async def _arrive_after_airing(hass, entry, monkeypatch):
+    """Bring a room in Thermal Wellbeing to the end of the gentle way back after airing."""
+    climate = entry.runtime_data.climate
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    await climate.async_set_wellbeing(True)
+    felt = {"target": 21.0}
+    monkeypatch.setattr(entry.runtime_data.feel, "target", lambda m: felt["target"])
+    hass.states.async_set(SENSOR, "19.0")
+    await hass.async_block_till_done()
+    climate._start_recovery(dt_util.utcnow())
+    hass.states.async_set(SENSOR, "21.0")
+    await hass.async_block_till_done()
+    assert climate._control_target(dt_util.utcnow()) == 21.0  # the room is there
+    assert not climate.recovering and entry.runtime_data.airing.watch is not None
+    return climate, felt
+
+
+async def test_in_wellbeing_the_afterglow_after_airing_is_learned_although_the_target_moves_by_itself(hass, radio, freezer, monkeypatch):
+    # Living room: in 182 hours of Thermal Wellbeing the target moved 73 times without anybody asking,
+    # about every two and a half hours. Watching the afterglow takes 90 minutes and every such move
+    # threw the measurement away, so the rise after airing was hardly ever learned there
+    devices(hass)
+    entry = await setup(hass)
+    climate, felt = await _arrive_after_airing(hass, entry, monkeypatch)
+    airing = entry.runtime_data.airing
+    freezer.tick(timedelta(minutes=20))
+    hass.states.async_set(SENSOR, "21.6")  # the afterglow carries the room on
+    await hass.async_block_till_done()
+    climate._track_airing()
+    felt["target"] = 21.5  # what feels right moved on with the hour, nobody asked for anything
+    freezer.tick(timedelta(minutes=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert climate.active_target == 21.5
+    climate._track_airing()
+    assert airing.watch is not None
+    freezer.tick(timedelta(minutes=60))
+    climate._track_airing()
+    assert airing.count == 1 and airing.last_overshoot == 0.6
+    assert airing.rate < 1.0
+
+
+async def test_in_wellbeing_a_target_that_sinks_by_itself_is_no_overshoot_after_airing(hass, radio, freezer, monkeypatch):
+    devices(hass)
+    entry = await setup(hass)
+    climate, felt = await _arrive_after_airing(hass, entry, monkeypatch)
+    airing = entry.runtime_data.airing
+    felt["target"] = 20.5  # towards the night it may be cooler: the room now lies above, but nothing carried it there
+    freezer.tick(timedelta(minutes=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert climate.active_target == 20.5
+    freezer.tick(timedelta(minutes=80))
+    climate._track_airing()
+    assert airing.count == 1 and airing.last_overshoot == 0.0
+    assert airing.rate > 1.0
+
+
+async def test_in_wellbeing_an_answer_or_another_preset_ends_watching_the_afterglow(hass, radio, monkeypatch):
+    devices(hass)
+    entry = await setup(hass)
+    climate, _felt = await _arrive_after_airing(hass, entry, monkeypatch)
+    airing = entry.runtime_data.airing
+    await climate.async_feel("good")  # the target stays, but somebody spoke: the room is not left alone any more
+    assert airing.watch is None
+    airing.arrived(dt_util.utcnow().timestamp(), 21.0, 21.0, climate._airing_wish())
+    await service(hass, "set_preset_mode", preset_mode="eco")
+    climate._track_airing()
+    assert airing.watch is None and airing.count == 0
+
+
+async def test_what_was_learned_right_before_the_thermostat_is_set_up_again_is_kept(hass, radio, hass_storage):
+    # Learned things are written half a minute later. A setting that sets the thermostat up again within
+    # that time read the old file, and the next save wrote over what the old one had still put there
+    devices(hass)
+    entry = await setup(hass)
+    await service(hass, "set_hvac_mode", hvac_mode="heat")
+    await entry.runtime_data.climate.async_feel("cold")
+    assert len(entry.runtime_data.feel.answers) == 1
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(entry.runtime_data.feel.answers) == 1
+
+
+async def test_a_window_contact_away_for_a_moment_does_not_close_the_window(hass, radio):
+    # Both window contacts were unavailable 15 times in a week, for a few minutes around every restart
+    # of the radio. That counted as closed: with the window open the room was heated again.
+    devices(hass)
+    hass.states.async_set(SENSOR, "19.0")
+    hass.states.async_set(WINDOW, "off")
+    entry = await setup(hass)
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    hass.states.async_set(WINDOW, "on")
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=121))
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY).attributes["blocked_by"] == "window"
+    radio.calls.clear()
+    hass.states.async_set(WINDOW, "unavailable")
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=300))
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY).attributes["blocked_by"] == "window"
+    assert all(value == 7.0 for value in radio.setpoints(KU))
+    # Home Assistant itself starts again while the contact is still away: the window stays open
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY).attributes["blocked_by"] == "window"
+    assert all(value == 7.0 for value in radio.setpoints(KU))
+    hass.states.async_set(WINDOW, "off")  # back and closed
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=500))
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY).attributes["blocked_by"] is None
+
+
+async def test_steps_by_hand_without_a_preset_do_not_shift_wellbeing(hass, radio):
+    # Bedroom: 12 of 14 kept answers were setpoints changed by hand without a preset, each measured from
+    # the value before it. Two steps down and Thermal Wellbeing started another step below.
+    devices(hass)
+    hass.states.async_set(SENSOR, "19.0")
+    entry = await setup(hass)
+    await service(hass, "set_temperature", temperature=20.0, hvac_mode="heat")
+    await service(hass, "set_temperature", temperature=19.5)
+    await service(hass, "set_temperature", temperature=19.0)
+    assert [a for a in entry.runtime_data.feel.answers if a.preset.endswith("_none")] == []
+    await hass.services.async_call("thermgenie", "set_wellbeing", {"entity_id": ENTITY, "enabled": True}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY).attributes["temperature"] == 19.0
+
+
+async def test_a_last_state_that_cannot_be_read_does_not_keep_the_thermostat_from_starting(hass, radio):
+    devices(hass)
+    hass.states.async_set(SENSOR, "19.0")
+    mock_restore_cache(hass, [State(ENTITY, "heat", {"profiles": "broken", "routines": "broken", "aired": 3})])
+    await setup(hass)
+    state = hass.states.get(ENTITY)
+    assert state is not None and state.state == "heat"
+    await service(hass, "set_temperature", temperature=21.0)
+    assert radio.setpoints(KU) != []
+
+
+async def test_the_settings_refuse_limits_the_wrong_way_round(hass, radio):
+    # Release above the block: the heating went off and on with every round
+    devices(hass)
+    entry = await setup(hass)
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    await _page(hass, flow, "outdoor")
+    page = await hass.config_entries.options.async_configure(flow["flow_id"], {"outdoor_off_above": 16.0, "outdoor_on_below": 18.0})
+    assert page["errors"] == {"base": "outdoor_limits"}
+    page = await hass.config_entries.options.async_configure(flow["flow_id"], {"outdoor_off_above": 18.0, "outdoor_on_below": 16.0})
+    assert page.get("errors") in (None, {})
+
+
+async def test_a_deleted_thermostat_takes_what_it_had_learned_with_it(hass, radio, hass_storage):
+    devices(hass)
+    entry = await setup(hass)
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert f"thermgenie.{entry.entry_id}" in hass_storage
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert f"thermgenie.{entry.entry_id}" not in hass_storage
+
+
+async def test_a_window_contact_gone_for_good_does_not_keep_the_room_cold(hass, radio):
+    # An empty battery with the window open: the contact holds the window open for half an hour, then
+    # the room is heated again and the card says what is wrong
+    devices(hass)
+    hass.states.async_set(SENSOR, "19.0")
+    hass.states.async_set(WINDOW, "off")
+    await setup(hass)
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    hass.states.async_set(WINDOW, "on")
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=121))
+    await hass.async_block_till_done()
+    hass.states.async_set(WINDOW, "unavailable")
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY).attributes["blocked_by"] == "window"
+    assert {"kind": "window"} not in hass.states.get(ENTITY).attributes["faults"]
+    with patch("homeassistant.util.dt.utcnow", return_value=dt_util.utcnow() + timedelta(minutes=31)):
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+        state = hass.states.get(ENTITY)
+        assert state.attributes["blocked_by"] is None
+        assert {"kind": "window"} in state.attributes["faults"]
+    hass.states.async_set(WINDOW, "on")  # it is back and the window is still open
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=121))
+    await hass.async_block_till_done()
+    state = hass.states.get(ENTITY)
+    assert state.attributes["blocked_by"] == "window"
+    assert {"kind": "window"} not in state.attributes["faults"]

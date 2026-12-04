@@ -1,6 +1,7 @@
 """ThermGenie: one thermostat per room, regulated on the sensor that counts."""
 
 from dataclasses import dataclass, field
+import logging
 from typing import Any, Callable, Iterable
 
 from pathlib import Path
@@ -25,6 +26,8 @@ from .learning import Learner
 from .optimizer import Optimizer
 from .feel import FeelLearner
 from .valve_control import RoomModel
+
+_LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 CARD_FILE = Path(__file__).parent / "frontend" / "thermgenie-card.js"
@@ -114,7 +117,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
     device = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)}, name=entry.title, manufacturer="ThermGenie", model="Thermostat")
     stored = await store.async_load() or {}
-    entry.runtime_data = Runtime(store, Learner(stored), device, Optimizer(stored.get("optimizer")), model=RoomModel(stored.get("valve_model")), feel=FeelLearner(stored.get("feel")), airing=AiringLearner(stored.get("airing")))
+    if not isinstance(stored, dict):
+        stored = {}
+
+    def restored(kind: Callable[[Any], Any], data: Any) -> Any:
+        """Build one of the learners from what was kept. Damaged data must not stop the thermostat, it starts afresh."""
+        try:
+            return kind(data)
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning("%s: what %s had learned cannot be read, it starts again", entry.title, kind.__name__, exc_info=True)
+            return kind(None)
+
+    entry.runtime_data = Runtime(
+        store,
+        restored(Learner, stored),
+        device,
+        restored(Optimizer, stored.get("optimizer")),
+        model=restored(RoomModel, stored.get("valve_model")),
+        feel=restored(FeelLearner, stored.get("feel")),
+        airing=restored(AiringLearner, stored.get("airing")),
+    )
     await hass.config_entries.async_forward_entry_setups(entry, [Platform.CLIMATE])
     await hass.config_entries.async_forward_entry_setups(entry, HELPERS)
     registry = er.async_get(hass)
@@ -127,7 +149,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload one thermostat."""
-    return await hass.config_entries.async_unload_platforms(entry, [Platform.CLIMATE, *HELPERS])
+    if not await hass.config_entries.async_unload_platforms(entry, [Platform.CLIMATE, *HELPERS]):
+        return False
+    # What was learned is written half a minute later. Set up again within that time, the thermostat read
+    # the old file and its next save wrote over what was still on its way: so it is written now.
+    runtime: Runtime = entry.runtime_data
+    await runtime.store.async_save(runtime.stored())
+    return True
 
 
 async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -135,3 +163,8 @@ async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if dict(entry.options) == entry.runtime_data.live_options:
         return
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """A deleted thermostat takes what it had learned with it."""
+    await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}").async_remove()

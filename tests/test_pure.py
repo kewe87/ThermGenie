@@ -122,3 +122,23 @@ def test_airing_learner_ignores_a_new_setpoint():
     learner.arrived(0, 21.0, 21.0)
     assert not learner.observe(6000, 23.0, 22.0)
     assert learner.count == 0
+
+
+def test_airing_learner_goes_on_watching_after_a_restart():
+    from custom_components.thermgenie.airing import AiringLearner
+
+    # Home Assistant restarts several times a day and the afterglow takes 90 minutes to show
+    learner = AiringLearner()
+    learner.arrived(0, 21.0, 21.0)
+    assert not learner.observe(600, 21.6, 21.0)
+    again = AiringLearner(learner.as_dict())
+    assert again.observe(6000, 21.1, 21.0)
+    assert again.count == 1 and again.last_overshoot == 0.6
+    # A watch that ran out long ago saw nothing of the room: the thermostat was not running
+    learner.arrived(0, 21.0, 21.0)
+    late = AiringLearner(learner.as_dict())
+    assert not late.observe(86400, 21.0, 21.0)
+    assert late.count == 0 and late.watch is None
+    # What was kept may be damaged, that must not cost what was learned
+    assert AiringLearner({"rate": 0.8, "count": 3, "watch": {"until": "soon"}}).watch is None
+    assert AiringLearner({"rate": 0.8, "count": 3, "watch": [1, 2]}).rate == 0.8

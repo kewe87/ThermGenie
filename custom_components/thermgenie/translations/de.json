@@ -499,14 +499,15 @@
       },
       "valve_control": {
         "title": "Direktsteuerung",
-        "description": "Mit der Direktsteuerung stellt ThermGenie die Ventilöffnung eines Heizkörpers selbst ein statt eines Sollwerts. Es lernt, wie der Raum aufheizt und auskühlt, mit Vorlauf- und Außentemperatur, und plant die Öffnung voraus, damit der Raum weder überschwingt noch auskühlt. Bis es den Raum kennt, regelt ein einfacher Regler die Ventile.\n\nWähle für jeden Heizkörper, der so gesteuert werden soll, die Zahl der **Ventilöffnung** (zum Beispiel beim Sonoff TRVZB über Zigbee2MQTT `valve_opening_degree`). Den Schließgrad findet ThermGenie selbst. Heizkörper ohne bleiben im Sollwert-Modus. Fällt der Raumfühler aus, bekommt das Thermostat sein Ventil zurück.\n\n{devices}\n\n**An den Geräten gefunden:**\n{found}",
+        "description": "Mit der Direktsteuerung stellt ThermGenie die Ventilöffnung eines Heizkörpers selbst ein statt eines Sollwerts. Es lernt, wie der Raum aufheizt und auskühlt, mit Vorlauf- und Außentemperatur, und plant die Öffnung voraus, damit der Raum weder überschwingt noch auskühlt. Bis es den Raum kennt, regelt ein einfacher Regler die Ventile.\n\nWähle für jeden Heizkörper, der so gesteuert werden soll, die Zahl der **Ventilöffnung** (zum Beispiel beim Sonoff TRVZB über Zigbee2MQTT `valve_opening_degree`). Den Schließgrad findet ThermGenie selbst. Heizkörper ohne bleiben im Sollwert-Modus. Ist ein Heizkörper für seinen Raum sehr stark, begrenzt **Größte Ventilöffnung** die Schübe: Der einfache Regler arbeitet dann in diesem kleineren Bereich, der gelernte Plan geht nie darüber. Fällt der Raumfühler aus, bekommt das Thermostat sein Ventil zurück.\n\n{devices}\n\n**An den Geräten gefunden:**\n{found}",
         "data": {
           "opening_1": "Ventilöffnung 1",
           "opening_2": "Ventilöffnung 2",
           "opening_3": "Ventilöffnung 3",
           "opening_4": "Ventilöffnung 4",
           "opening_5": "Ventilöffnung 5",
-          "opening_6": "Ventilöffnung 6"
+          "opening_6": "Ventilöffnung 6",
+          "valve_max": "Größte Ventilöffnung"
         }
       }
     },
@@ -854,6 +855,9 @@
       },
       "valve_wait_min": {
         "name": "Ventile: warnen nach"
+      },
+      "valve_max": {
+        "name": "Direktsteuerung: größte Ventilöffnung"
       }
     },
     "switch": {

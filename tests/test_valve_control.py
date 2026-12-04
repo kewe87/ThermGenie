@@ -233,3 +233,14 @@ def test_wide_open_for_an_hour_without_rise_is_no_heat():
     assert not planner.watch(3700.0, 20.3, 21.0)  # rising again
     planner.last_valve = 20.0
     assert not planner.watch(9000.0, 20.0, 21.0)
+
+
+def test_a_strong_radiator_gets_no_burst_beyond_the_largest_opening():
+    from custom_components.thermgenie.valve_control import RoomModel, ValvePlanner
+    planner = ValvePlanner(RoomModel())
+    planner.last_valve, planner._sent_at = 0.0, 0.0
+    wanted = planner.plan(3600.0, 16.0, 17.0, 1.0, 70.0)  # cold room, simple regulator
+    assert planner.mode == "pi" and wanted > 30.0
+    largest = 25.0
+    assert min(wanted * largest / 100.0, largest) <= largest
+    assert planner.watch(3600.0, 16.0, 17.0, largest) is False

@@ -82,6 +82,7 @@ CONF_HOLD_DEVICES = "hold_devices"
 CONF_VALVES = "valves"
 CONF_VALVE_LIMIT = "valve_limit"
 CONF_VALVE_WAIT = "valve_wait_min"
+CONF_VALVE_MAX = "valve_max"  # the largest opening the valve control gives, for a radiator too strong for its room
 CONF_VALVE_CONTROL = "valve_control"  # radiator -> its valve opening number, driven by the valve control
 OPENING_SUFFIX = "valve_opening_degree"
 CLOSING_SUFFIX = "valve_closing_degree"
@@ -190,6 +191,7 @@ DEFAULTS = {
     CONF_HOLD_DEVICES: False,
     CONF_VALVE_LIMIT: 5.0,
     CONF_VALVE_WAIT: 30,
+    CONF_VALVE_MAX: 100.0,
     CONF_GUARD_ABOVE: 23.2,
     CONF_GUARD_BELOW: 100000.0,
     CONF_GUARD_FROM: "08:00:00",

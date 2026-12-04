@@ -317,9 +317,9 @@ class ValvePlanner:
         """What the planner keeps across restarts, to tell when it is worth saving."""
         return (round(self.pi_integral or 0.0), round(self.trim * 2) / 2)
 
-    def watch(self, now: float, room: float, target: float) -> bool:
+    def watch(self, now: float, room: float, target: float, largest: float = 100.0) -> bool:
         """Tell whether the radiator gives no heat: wide open for a cold room and the room does not rise."""
-        if target - room < TRIM_FAST_ERROR or (self.last_valve or 0.0) < NO_HEAT_VALVE:
+        if target - room < TRIM_FAST_ERROR or (self.last_valve or 0.0) < min(NO_HEAT_VALVE, 0.8 * largest):
             self._open_since = None
         elif self._open_since is None or room < self._open_since[1]:
             self._open_since = (now, room)  # measured from the coldest point

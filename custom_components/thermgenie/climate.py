@@ -62,6 +62,7 @@ from .const import (
     CONF_HOLD_DEVICES,
     CONF_VALVES,
     CONF_VALVE_CONTROL,
+    CONF_VALVE_MAX,
     CLOSING_SUFFIX,
     OPENING_SUFFIX,
     CONF_COOLER,
@@ -1393,8 +1394,11 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         if regulated and room is not None:
             kept = planner.learned()
             wanted = planner.plan(now.timestamp(), room, self._control_target(now), self._outdoor_or_default(), self._flow())
-            planner.command(now.timestamp(), wanted)
-            planner.watch(now.timestamp(), room, self._control_target(now))
+            largest = float(self.conf.get(CONF_VALVE_MAX) or 100.0)
+            if planner.mode == "pi":
+                wanted *= largest / 100.0  # a strong radiator: the simple regulator works within the smaller range
+            planner.command(now.timestamp(), min(wanted, largest))
+            planner.watch(now.timestamp(), room, self._control_target(now), largest)
             if planner.learned() != kept:
                 self._save_learned()  # what the room needs must survive a restart, also while the model rests
         else:

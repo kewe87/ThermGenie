@@ -533,6 +533,8 @@ Sie die Grenze oder die Wartezeit. In einem Raum mit Heizsperre löst ein offene
 Jede Störung (Raumfühler ausgefallen, Gerät nicht erreichbar, Gerät nimmt keine Befehle an, Ventil schließt nicht, Heizkörper wird nicht warm) schaltet den Binärsensor *Störung* ein (ein nicht erreichbares Gerät erst nach fünf Minuten, damit ein Neustart nicht rot aufleuchtet), Attribut `faults` mit der Liste. Die Karte zeigt sie rot auf der Kachel („Achtung: …“) und als Kasten im Popup. Für eigene Warnungen genügt eine Automation auf *Störung*.
 
 *Heizkörper wird nicht warm* (Ventilsteuerung): Das Ventil steht seit einer Stunde mindestens halb offen, der Raum liegt mindestens 0,3 K unter dem Ziel und ist seitdem nicht um 0,1 K gestiegen. Meist ist der Vorlauf kalt (Heizung aus, Störung am Kessel) oder das Ventil klemmt. Unabhängig davon korrigiert die Ventilsteuerung schnell, wenn ein kalter Raum trotz geöffnetem Ventil nicht wärmer wird: Bei kleiner Öffnung gibt ein Ventil oft viel weniger Wärme, als das Modell erwartet.
+
+*Größte Ventilöffnung* (Direktsteuerung, Standard 100 %): Für einen Heizkörper, der für seinen Raum sehr stark ist, etwa ein großer Heizkörper in einem kleinen Schlafzimmer. Der einfache Regler arbeitet dann nur im kleineren Bereich (bei 30 % wird aus „halb auf“ 15 %), und auch der gelernte Plan öffnet nie weiter. So kommt die Wärme in kleinen Schüben, und der Raum schießt nicht über, wenn der Fühler eine Änderung erst spät meldet. Die Warnung *Heizkörper wird nicht warm* richtet sich nach diesem Bereich.
 | **Home Assistant** startet neu | Betriebsart, Profile, I-Anteil und abgeschaltete Automatiken bleiben erhalten. Eine laufende Messphase der Optimierung geht verloren. |
 
 ## 8. Entitäten und Dienste

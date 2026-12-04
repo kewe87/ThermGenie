@@ -63,6 +63,7 @@ from .const import (
     CONF_VALVE_LIMIT,
     CONF_VALVE_WAIT,
     CONF_VALVE_CONTROL,
+    CONF_VALVE_MAX,
     OPENING_SUFFIX,
     CONF_LOCK_WAIT,
     CONF_NAME,
@@ -376,6 +377,7 @@ class _Steps:
         heaters = self.values.get(CONF_HEATERS, [])
         if user_input is not None:
             self.values[CONF_VALVE_CONTROL] = {e: user_input[f"opening_{i}"] for i, e in enumerate(heaters, 1) if user_input.get(f"opening_{i}")}
+            self._take({CONF_VALVE_MAX: user_input.get(CONF_VALVE_MAX, 100.0)})
             return await self._after("valve_control")
         known = self.values.get(CONF_VALVE_CONTROL, {})
         schema: dict[Any, Any] = {}
@@ -386,6 +388,7 @@ class _Steps:
                 found.append(f"- **{i}:** `{suggestion}`")
             # Nothing chosen yet: offer what the devices have
             schema[vol.Optional(f"opening_{i}", description={"suggested_value": known.get(e) if known else suggestion})] = _entity(["number"])
+        schema[self._def(CONF_VALVE_MAX)] = _number(10, 100, 5, "%")
         names = "\n".join(f"- **{i}:** {self._device_name(e)}" for i, e in enumerate(heaters, 1))
         return self.async_show_form(
             step_id="valve_control",

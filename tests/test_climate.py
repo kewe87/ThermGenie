@@ -971,6 +971,23 @@ async def test_valve_control_keeps_the_bursts_of_a_strong_radiator_small(hass, r
     assert hass.states.get("number.wohnbereich_direct_drive_largest_valve_opening").state == "25.0"
 
 
+async def test_the_room_model_learns_from_what_the_valve_reports_not_from_what_was_sent(hass, radio):
+    devices(hass)
+    valves(hass)
+    hass.states.async_set(SENSOR, "19.0")
+    entry = await setup(hass, valve_control={WZ: OPEN_WZ})
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    climate = entry.runtime_data.climate
+    assert climate._planner.last_valve > 5.0
+    seen = []
+    with patch.object(type(climate.runtime.model), "observe", lambda self, now, room, outdoor, valve, *args: seen.append(valve)):
+        hass.states.async_set(OPEN_WZ, "5")  # the radio lost the command, the valve stayed where it was
+        climate._track_valves()
+        hass.states.async_set(OPEN_WZ, "unavailable")  # nobody knows what it does: nothing to learn
+        climate._track_valves()
+    assert seen == [5.0]
+
+
 async def test_valve_control_closes_the_valve_when_off_or_the_window_opens(hass, radio):
     devices(hass)
     valves(hass)

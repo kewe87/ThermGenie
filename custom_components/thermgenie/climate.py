@@ -1396,8 +1396,8 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         room = self._reference("heat")
         if regulated and room is not None:
             kept = planner.learned()
-            wanted = planner.plan(now.timestamp(), room, self._control_target(now), self._outdoor_or_default(), self._flow())
             largest = float(self.conf.get(CONF_VALVE_MAX) or 100.0)
+            wanted = planner.plan(now.timestamp(), room, self._control_target(now), self._outdoor_or_default(), self._flow(), largest)
             if planner.mode == "pi":
                 wanted *= largest / 100.0  # a strong radiator: the simple regulator works within the smaller range
             planner.command(now.timestamp(), min(wanted, largest))
@@ -1452,11 +1452,14 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         model = self.runtime.model
         room = self.real_temperature()
         outdoor = self._outdoor()
-        openings = [self._planner.last_valve if d.regulated else d.valve for d in devices]
+        # What the valve reports, not what was sent: a radio that lost its commands for hours made the model
+        # learn that a wide open valve does not heat (sent 80 %, the valve stayed at 5 % for three hours)
+        openings = [_as_float(self.hass.states.get(d.opening)) if d.regulated else d.valve for d in devices]
         if room is None or outdoor is None or self._sensor_stale or self._window_open or any(o is None for o in openings):
             model.interrupt()  # nobody knows what the valves did, or the window spoils the balance
             return
-        if model.observe(dt_util.utcnow().timestamp(), room, outdoor, sum(openings) / len(openings), self._flow()):
+        largest = float(self.conf.get(CONF_VALVE_MAX) or 100.0)
+        if model.observe(dt_util.utcnow().timestamp(), room, outdoor, sum(openings) / len(openings), self._flow(), largest):
             self._save_learned()
 
     def valve_status(self) -> dict[str, Any] | None:

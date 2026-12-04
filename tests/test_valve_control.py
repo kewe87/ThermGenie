@@ -201,7 +201,8 @@ def test_the_correction_of_the_plan_survives_a_restart():
 def test_a_cold_room_that_does_not_warm_opens_the_valve_quickly():
     # The room stalls below the target although the model expects it to warm (a valve gives
     # far less at a small opening than a straight line says): the correction must not need a day.
-    _model, planner, log = simulate(4)
+    # A strong radiator, so the plan opens only partly and the valve can still follow the correction.
+    _model, planner, log = simulate(4, a=6.0)
     assert planner.mode == "model"
     t, _hour, _target, _room, valve, _mode = log[-1]
     planner.last_valve, planner._sent_at = 25.0, t - 3600
@@ -215,7 +216,7 @@ def test_a_cold_room_that_does_not_warm_opens_the_valve_quickly():
 
 def test_a_slow_room_does_not_keep_a_cold_room_waiting_for_hours():
     # A long learned delay (75 min) must not hold the quick correction back for two and a half hours
-    _model, planner, log = simulate(4)
+    _model, planner, log = simulate(4, a=6.0)
     planner.model.best.tau_min = 75.0
     t = log[-1][0]
     planner.last_valve, planner._sent_at = 5.0, t - 50 * 60
@@ -256,3 +257,60 @@ def test_a_strong_radiator_gets_no_burst_beyond_the_largest_opening():
     largest = 25.0
     assert min(wanted * largest / 100.0, largest) <= largest
     assert planner.watch(3600.0, 16.0, 17.0, largest) is False
+
+
+def test_a_room_warm_with_the_valve_shut_does_not_wind_the_correction_down():
+    # A night target of 19.5, the afterglow kept the room at 20-20.5 with the valve
+    # shut for three hours, the correction ran from 0 to -4.7 and starved the room all the next day.
+    _model, planner, log = simulate(4, a=6.0)
+    t = log[-1][0]
+    planner.trim, planner.last_valve, planner._sent_at = 0.0, 0.0, t - 3 * 3600
+    for step in range(1, 31):  # two and a half hours, rising from the afterglow, then falling
+        room = 20.8 + 0.2 * min(step, 12) / 12 - 0.3 * max(step - 12, 0) / 24
+        assert planner.plan(t + step * 300, room, 19.5, 3.0, 70.0) == 0.0
+    assert planner.trim > -0.5
+    # Back below the target the plan opens as the model says, not held back by what the sun did
+    assert planner.plan(t + 40 * 300, 19.0, 19.5, 3.0, 70.0) >= 5.0
+
+
+def test_the_plan_stays_within_the_largest_opening_without_winding_up():
+    _model, planner, log = simulate(4, a=6.0)
+    t = log[-1][0]
+    planner.trim, planner.last_valve, planner._sent_at = 0.0, 30.0, t - 3600
+    for step in range(1, 25):  # two hours far too cold, the valve at its largest opening
+        assert planner.plan(t + step * 300, 19.0, 22.0, 3.0, 57.0, largest=30.0) <= 30.0
+    assert planner.trim <= 0.5  # nothing piled up that would overshoot once the room is warm
+
+
+def test_a_valve_kept_small_by_its_largest_opening_still_gets_the_model_ready():
+    # Largest opening 30 % and no flow sensor: the heat never passed 0.3 and the model
+    # stayed with the simple regulator for good (1874 samples, none of them counted as warm)
+    for largest, ready in ((100.0, False), (30.0, True)):
+        model = RoomModel()
+        t, room = 0.0, 18.0
+        for i in range(400):
+            valve = 30.0 if (i // 24) % 2 == 0 else 0.0  # two hours on, two hours off
+            room += (0.5 if valve else -0.4) / 12
+            t += 300
+            model.observe(t, room, 3.0, valve, None, largest)
+        assert (model.heating_samples >= 8) is ready
+
+
+def test_a_model_at_the_limit_of_its_fit_does_not_flip_between_regulators():
+    model, planner, log = simulate(4)
+    t = log[-1][0]
+    assert planner.mode == "model"
+    for rmse in (0.82, 0.78, 0.85, 0.79, 0.9):  # the fit wanders around the limit
+        for estimator in model.estimators:
+            estimator.mse = rmse * rmse
+        t += 300
+        planner.plan(t, 21.0, 21.0, 3.0, 57.0)
+        assert planner.mode == "model"
+    for estimator in model.estimators:  # clearly worse: back to the simple regulator
+        estimator.mse = 1.2 * 1.2
+    planner.plan(t + 300, 21.0, 21.0, 3.0, 57.0)
+    assert planner.mode == "pi"
+    for estimator in model.estimators:  # it plans again only once it fits within the strict limit
+        estimator.mse = 0.9 * 0.9
+    planner.plan(t + 600, 21.0, 21.0, 3.0, 57.0)
+    assert planner.mode == "pi"

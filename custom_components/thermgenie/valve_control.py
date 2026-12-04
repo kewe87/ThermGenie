@@ -37,6 +37,11 @@ READY_SAMPLES = 48
 READY_HEATING = 8  # samples with the radiators clearly warm
 READY_COOLING = 8  # samples with the radiators clearly cold
 READY_RMSE = 0.8  # K/h
+# Once planning, the model keeps it until it fits clearly worse: right at the limit a room changed
+# between model and PI regulator 13 times in three days, each with the other's correction out of date
+KEEP_RMSE = 1.0  # K/h
+HEATING_HEAT = 0.3  # heat of a sample with the radiators clearly warm, at the full range of the valve
+COOLING_HEAT = 0.05  # and clearly cold
 BOUNDS = ((0.02, 30.0), (0.0, 2.0), (-3.0, 3.0))
 
 HORIZON_MIN = 120
@@ -170,13 +175,17 @@ class RoomModel:
     @property
     def ready(self) -> bool:
         """Only a model that has seen the radiators warm and cold and predicts well may plan."""
+        return self.fits(READY_RMSE)
+
+    def fits(self, rmse: float) -> bool:
+        """Tell whether the model has seen enough and predicts within rmse K/h."""
         best = self.best
         return (
             self.samples >= READY_SAMPLES
             and self.heating_samples >= READY_HEATING
             and self.cooling_samples >= READY_COOLING
             and best.mse is not None
-            and sqrt(best.mse) <= READY_RMSE
+            and sqrt(best.mse) <= rmse
             and best.theta[0] > BOUNDS[0][0]
         )
 
@@ -185,8 +194,12 @@ class RoomModel:
         self._window.clear()
         self._last = None
 
-    def observe(self, now: float, room: float, outdoor: float, valve: float, flow: float | None) -> bool:
-        """Feed one measurement. Returns True when the model learned from it."""
+    def observe(self, now: float, room: float, outdoor: float, valve: float, flow: float | None, largest: float = 100.0) -> bool:
+        """Feed one measurement. Returns True when the model learned from it.
+
+        largest is the widest the valve control opens: a valve kept below a third of its range
+        must still be able to count as clearly warm, or the model never gets ready.
+        """
         if self._last is not None and now - self._last < MIN_STEP_SEC:
             return False
         if self._last is not None and now - self._last > MAX_GAP_SEC:
@@ -221,9 +234,9 @@ class RoomModel:
             estimator.learn(x, slope)
         self.samples += 1
         best_heat = self.best.heat
-        if best_heat > 0.3:
+        if best_heat > HEATING_HEAT * _clamp(largest, VALVE_STEP, 100.0) / 100.0:
             self.heating_samples += 1
-        elif best_heat < 0.05:
+        elif best_heat < COOLING_HEAT:
             self.cooling_samples += 1
         # Every sample overlaps with the next ones: keep only the second half of the window
         while self._window and now - self._window[0].time > WINDOW_SEC / 2:
@@ -358,13 +371,13 @@ class ValvePlanner:
         tau = best.tau_min if best.mse is not None else 45.0
         return _clamp(LEAD_OF_DELAY * tau / 60.0, LEAD_MIN_H, LEAD_MAX_H)
 
-    def plan(self, now: float, room: float, target: float, outdoor: float, flow: float | None) -> float:
-        """Return the wanted opening in percent, before rounding."""
+    def plan(self, now: float, room: float, target: float, outdoor: float, flow: float | None, largest: float = 100.0) -> float:
+        """Return the wanted opening in percent, before rounding. The model plans within the largest opening."""
         hours = 0.0 if self.last_time is None else min((now - self.last_time) / 3600.0, 0.5)
         self.last_time = now
         error = target - room
         slope = self.slope(now, room)
-        if not self.model.ready:
+        if not (self.model.ready or (self.mode == "model" and self.model.fits(KEEP_RMSE))):
             self.mode = "pi"
             need = _clamp(1.5 * (target - outdoor), 5.0, 60.0)
             if self.pi_integral is None:
@@ -395,10 +408,9 @@ class ValvePlanner:
             # The room plainly does not follow the model, at a small opening a valve gives far less than a
             # straight line through its range says. The slow trim needs a day for that, the room is cold now.
             gain = TRIM_FAST_GAIN
-        self.trim = _clamp(self.trim + gain * error * hours, -TRIM_MAX, TRIM_MAX)
         best, best_cost = 0.0, None
         settle = SETTLE_MIN // PLAN_STEP_MIN
-        for step in range(0, 101, int(VALVE_STEP)):
+        for step in range(0, int(_clamp(largest, 0.0, 100.0)) + 1, int(VALVE_STEP)):
             temps = self.model.simulate(room, outdoor, flow, float(step), HORIZON_MIN)
             cost = 0.0
             for temp in temps[settle:]:
@@ -410,7 +422,17 @@ class ValvePlanner:
                 cost += MOVE_WEIGHT * (step - self.last_valve) ** 2
             if best_cost is None or cost < best_cost:
                 best, best_cost = float(step), cost
-        return _clamp(best + self.trim, 0.0, 100.0)
+        # The correction only acts while the valve can still follow it. A room kept warm by the sun, the
+        # afterglow or a lower night target with the valve already shut must not wind it down any further:
+        # that would starve the room for hours afterwards, the slow correction needs a day to win it back.
+        # The same holds upwards at the largest opening.
+        trim = self.trim + gain * error * hours
+        if error < 0.0:
+            trim = max(trim, min(self.trim, -best))
+        elif error > 0.0:
+            trim = min(trim, max(self.trim, largest - best))
+        self.trim = _clamp(trim, -TRIM_MAX, TRIM_MAX)
+        return _clamp(best + self.trim, 0.0, largest)
 
     def command(self, now: float, wanted: float) -> float | None:
         """Return the opening to send now, None when the valve stays where it is."""

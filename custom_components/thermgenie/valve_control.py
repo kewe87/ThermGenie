@@ -49,6 +49,7 @@ TRIM_GAIN = 2.0  # percent per kelvin hour
 TRIM_FAST_GAIN = 20.0  # percent per kelvin hour, while the room plainly does not do what the model expects
 TRIM_FAST_ERROR = 0.3  # K below the target from which a room that does not warm counts as starved
 TRIM_FAST_SLOPE = 0.1  # K/h, a room rising slower than this is not warming
+TRIM_FAST_WAIT_MAX = 45 * 60  # s, a slow room (long delay) must not keep a cold room waiting for hours
 TRIM_MAX = 40.0
 NO_HEAT_VALVE = 50.0  # percent, from this opening a cold room must warm
 NO_HEAT_SEC = 60 * 60  # this long open without the room rising is a fault
@@ -389,7 +390,7 @@ class ValvePlanner:
         self.mode = "model"
         self.forecast = None
         gain = TRIM_GAIN
-        settled = self._sent_at is not None and now - self._sent_at > 2 * self.model.best.tau_min * 60.0
+        settled = self._sent_at is not None and now - self._sent_at > min(2 * self.model.best.tau_min * 60.0, TRIM_FAST_WAIT_MAX)
         if settled and ((error > TRIM_FAST_ERROR and slope < TRIM_FAST_SLOPE) or (error < -OVERSHOOT_FREE and slope > 0.0)):
             # The room plainly does not follow the model, at a small opening a valve gives far less than a
             # straight line through its range says. The slow trim needs a day for that, the room is cold now.

@@ -213,6 +213,18 @@ def test_a_cold_room_that_does_not_warm_opens_the_valve_quickly():
     assert wanted[-1] >= wanted[0]
 
 
+def test_a_slow_room_does_not_keep_a_cold_room_waiting_for_hours():
+    # A long learned delay (75 min) must not hold the quick correction back for two and a half hours
+    _model, planner, log = simulate(4)
+    planner.model.best.tau_min = 75.0
+    t = log[-1][0]
+    planner.last_valve, planner._sent_at = 5.0, t - 50 * 60
+    before = planner.trim
+    for step in range(1, 13):
+        planner.plan(t + step * 300, 21.5, 22.0, 3.0, 63.0)
+    assert planner.trim - before > 5.0
+
+
 def test_a_room_that_warms_as_expected_keeps_the_slow_correction():
     _model, planner, log = simulate(4)
     t = log[-1][0]

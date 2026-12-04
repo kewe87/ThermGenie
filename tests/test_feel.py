@@ -258,3 +258,30 @@ def test_an_answer_while_the_sensor_is_silent_acts_today_but_is_not_learned():
     assert learner.exceptions()[0]["reason"] == "sensor"
     later = Moment(m.now + 2 * DAY, 16.0, True, 2.0, "heat_comfort", 22.0)
     assert learner.target(later) == 22.0
+
+
+def test_a_bump_by_accident_is_undone_as_if_it_never_happened():
+    learner = FeelLearner()
+    _settled_evening(learner)
+    m = Moment(1_800_000_000 + 4 * 86400, 19.0, False, 5.0, "heat_comfort", 21.0)
+    target, answers = learner.target(m), len(learner.answers)
+    learner.feel("hot", 21.0, 21.0, m)  # a knob turned while putting a cover on
+    assert learner.checking is not None and learner.target(m) != target
+    assert learner.explain("mistake", Moment(m.now + 60, 19.0, False, 5.0, "heat_comfort", 21.0))
+    assert learner.target(m) == target
+    assert len(learner.answers) == answers
+    assert learner.exceptions() == []
+    assert learner.pending is False and learner.checking is None
+
+
+def test_a_bump_right_after_an_answer_brings_that_answer_back():
+    learner = FeelLearner()
+    _settled_evening(learner)
+    m = Moment(1_800_000_000 + 4 * 86400, 19.0, False, 5.0, "heat_comfort", 21.0)
+    learner.feel("cold", 21.0, 21.0, m)
+    kept = [a.as_dict() for a in learner.answers]
+    after = Moment(m.now + 30, 19.0, False, 5.0, "heat_comfort", 21.0)
+    learner.feel("hot", 21.0, 21.0, after)
+    if learner.checking is not None:
+        learner.explain("mistake", Moment(m.now + 90, 19.0, False, 5.0, "heat_comfort", 21.0))
+        assert [a.as_dict() for a in learner.answers] == kept

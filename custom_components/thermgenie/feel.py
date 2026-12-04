@@ -54,7 +54,7 @@ UNUSUAL_STRONG_K = 0.75  # far too warm or cold is doubted sooner: a heat source
 JUMP_SEC = 3 * 3600  # far too warm or cold this soon after a different answer is doubted as well
 CHECK_SEC = 30 * 60  # the reason may come this long after the answer
 # Reasons that make an answer not count for later; unwell and guests still count for today
-REASONS = ("sport", "unwell", "guests", "arrived", "window", "sensor", "other")
+REASONS = ("sport", "unwell", "guests", "arrived", "window", "sensor", "other", "mistake")
 ACT_TODAY = ("sensor",)  # special moments whose answers still act for today
 KEEP_TODAY = ("unwell", "guests")  # count for today, and later answers until the next morning are taken the same way
 NEXT_MORNING = 4.0  # o'clock: a visit or a cold lasts until then
@@ -221,8 +221,11 @@ class FeelLearner:
             self.ask_at = None
             return self.target(m)
         unusual = self._unusual(feeling, right, m)
-        before = {"form": self.day_form, "form_at": self.day_form_at}
-        self._take(right, m)
+        before = {"form": self.day_form, "form_at": self.day_form_at, "feeling": self.last_feeling, "feeling_at": self.last_at,
+                  "pending": self.pending, "ask_at": self.ask_at}
+        replaced = self._take(right, m)
+        if replaced is not None:
+            before["replaced"] = replaced.as_dict()
         self.checking = {"at": m.now, **before} if unusual else None
         self.last_feeling, self.last_at = feeling, m.now
         self.pending = feeling != "good"
@@ -256,6 +259,15 @@ class FeelLearner:
             return False
         if reason == "normal":
             return True
+        if reason == "mistake":
+            # Bumped by accident: as if it never happened
+            self.answers.pop()
+            if check.get("replaced"):
+                self.answers.append(Answer.from_dict(check["replaced"]))
+            self.day_form, self.day_form_at = check["form"], check["form_at"]
+            self.last_feeling, self.last_at = check.get("feeling"), check.get("feeling_at")
+            self.pending, self.ask_at = check.get("pending", False), check.get("ask_at")
+            return True
         answer = self.answers[-1]
         answer.weight, answer.reason = 0.0, reason
         if reason in KEEP_TODAY:
@@ -273,15 +285,17 @@ class FeelLearner:
         """The last answers that do not count, with their reason."""
         return [{"reason": a.reason, "at": a.time} for a in self.answers if a.reason][-count:][::-1]
 
-    def _take(self, right: float, m: Moment) -> None:
+    def _take(self, right: float, m: Moment) -> "Answer | None":
         last = self.answers[-1] if self.answers else None
+        replaced = None
         if last is not None and last.weight == 1.0 and 0 <= m.now - last.time < CORRECTION_SEC:
             # A second tap right after the first one means the first was wrong
-            self.answers.pop()
+            replaced = self.answers.pop()
         self._remember(Answer(m.now, m.hour, m.weekend, m.outdoor, m.preset, right - m.base))
         # Today counts at once: the target goes where it was asked, the rest fades
         self.day_form = _clamp(right - m.base - self.learned_diff(m), -DAY_FORM_MAX, DAY_FORM_MAX)
         self.day_form_at = m.now
+        return replaced
 
     def hand_set(self, target: float, m: Moment) -> None:
         """A setpoint changed by hand in the thermostat mode says a little about what feels right."""

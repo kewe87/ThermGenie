@@ -73,6 +73,7 @@ explain_feeling:
             - arrived
             - window
             - other
+            - mistake
     note:
       selector:
         text:

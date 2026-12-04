@@ -312,7 +312,7 @@ when the same room was answered quite differently a short while ago, for example
 question comes where the answer was given: on a dashboard card the popup with the question opens on exactly that screen,
 after an answer by push it comes by push, also in a focus mode, and after the knob or Alexa, which have no screen, by push
 as well. The choice is guests, sport, unwell, just got home, a reason of one's
-own to type in, or "all normal". With a special reason the answer does not count for later, with guests or when unwell only for today, and all further answers until the next morning act without being learned. *Back to normal* in the popup ends that earlier.
+own to type in, or "all normal". *By accident* undoes it as if nothing happened: the target goes back where it was, the thermostat gets its old setpoint, and nothing is learned, handy when a knob was bumped while changing a cover or passing by. With a special reason the answer does not count for later, with guests or when unwell only for today, and all further answers until the next morning act without being learned. *Back to normal* in the popup ends that earlier.
 This way ThermGenie learns the everyday and not the exceptions.
 
 **What you see.** Instead of a number the card shows a face and a tendency: getting warmer, holding or getting cooler,

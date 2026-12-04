@@ -315,7 +315,7 @@ Raum vor kurzem noch ganz anders beantwortet wurde, etwa eine Wärmequelle, von 
 wo geantwortet wurde: Auf der Karte im Dashboard öffnet sich auf genau diesem Bildschirm das Popup mit der Frage, nach
 einer Antwort per Push kommt sie per Push, auch im Fokus-Modus, nach dem Drehknopf oder Alexa ohne Bildschirm ebenfalls
 per Push. Zur Wahl stehen Besuch, Sport, krank, gerade heimgekommen, ein eigener Grund zum Eintippen oder
-„ganz normal“. Mit einem besonderen Grund zählt die Antwort nicht dauerhaft, bei Besuch und krank nur für heute, und auch alle weiteren Antworten bis zum nächsten Morgen wirken, ohne gelernt zu werden. Im Popup beendet *Wieder normal* das vorher. So lernt
+„ganz normal“. *Versehen* stellt alles zurück, als wäre nichts passiert: Das Ziel geht dorthin, wo es vorher war, das Thermostat bekommt seinen alten Sollwert, und nichts wird gelernt, gut, wenn man beim Abnehmen eines Deckels oder im Vorbeigehen ans Rad gestoßen ist. Mit einem besonderen Grund zählt die Antwort nicht dauerhaft, bei Besuch und krank nur für heute, und auch alle weiteren Antworten bis zum nächsten Morgen wirken, ohne gelernt zu werden. Im Popup beendet *Wieder normal* das vorher. So lernt
 ThermGenie den Alltag und nicht die Ausnahmen.
 
 **Was man sieht.** Statt einer Zahl zeigt die Karte ein Gesicht und eine Tendenz: wird wärmer, hält oder wird kühler,

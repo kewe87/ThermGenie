@@ -1126,7 +1126,10 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
             self._save_learned()  # "normal" may have ended a visit
             self.async_write_ha_state()
             return
-        if reason != "normal":
+        if reason == "mistake":
+            self._apply_feel()  # back to where it was before the bump, the devices follow
+            await self.async_log(say(self.hass, "feel_undone"))
+        elif reason != "normal":
             await self.async_log(say(self.hass, "feel_reason", reason=self._reason_text(reason)))
         self._save_learned()
         await self._async_regulate(force=True)
@@ -1140,7 +1143,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         await self.async_ask(
             say(self.hass, "feel_why_title", name=self.room),
             say(self.hass, "feel_why_body"),
-            [*({"action": f"{REASON_ACTION}{r}_{self._entry.entry_id}", "title": say(self.hass, f"why_btn_{r}")} for r in ("guests", "sport", "unwell", "arrived", "normal")),
+            [*({"action": f"{REASON_ACTION}{r}_{self._entry.entry_id}", "title": say(self.hass, f"why_btn_{r}")} for r in ("mistake", "guests", "sport", "unwell", "arrived", "normal")),
              {"action": f"{REASON_ACTION}other_{self._entry.entry_id}", "title": say(self.hass, "why_btn_other"), "behavior": "textInput", "textInputButtonTitle": say(self.hass, "why_send")}],
             answering=answering,
         )

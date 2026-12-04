@@ -1213,6 +1213,21 @@ async def test_wellbeing_follows_the_feeling_and_hides_nothing_from_the_switch(h
     assert state.attributes["temperature"] == 22.0
 
 
+async def test_a_bit_cool_starts_the_heating_even_when_the_room_sits_between_two_steps(hass, radio):
+    devices(hass)
+    hass.states.async_set(SENSOR, "21.2")
+    await setup(hass)
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    await hass.services.async_call("thermgenie", "set_wellbeing", {"entity_id": ENTITY, "enabled": True}, blocking=True)
+    await hass.async_block_till_done()
+    await hass.services.async_call("thermgenie", "feel", {"entity_id": ENTITY, "feeling": "cool"}, blocking=True)
+    await hass.async_block_till_done()
+    state = hass.states.get(ENTITY)
+    assert state.attributes["temperature"] == 22.0
+    assert state.attributes["tendency"] == "warming"  # not "holding": something has to happen
+    assert hass.states.get("sensor.wohnbereich_tendency").state == "warming"
+
+
 async def test_wellbeing_takes_warmer_and_cooler_from_a_voice_assistant_as_a_feeling(hass, radio):
     devices(hass)
     hass.states.async_set(SENSOR, "21.0")

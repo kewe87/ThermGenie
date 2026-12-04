@@ -16,7 +16,7 @@ Which way the room is going right now is told as a tendency, never as a number.
 """
 
 from dataclasses import dataclass
-from math import exp
+from math import ceil, exp, floor
 from typing import Any
 
 FEELINGS = ("cold", "cool", "good", "warm", "hot")
@@ -203,8 +203,7 @@ class FeelLearner:
         right = _clamp(felt + STEP[feeling], LOW, HIGH)
         if special in ACT_TODAY:
             # The room was regulated blind: the answer acts now but says nothing about the room for later
-            self._take(right, m)
-            self.answers[-1].weight, self.answers[-1].reason = 0.0, special
+            self._take(feeling, right, m, special)
             self.checking = None
             self.last_feeling, self.last_at = feeling, m.now
             self.pending = feeling != "good"
@@ -216,8 +215,7 @@ class FeelLearner:
             return self.target(m)
         if self.special and self.special_until and m.now < self.special_until:
             # During a visit the answers act on the room but are not learned
-            self._take(right, m)
-            self.answers[-1].weight, self.answers[-1].reason = 0.0, self.special
+            self._take(feeling, right, m, self.special)
             self.checking = None
             self.last_feeling, self.last_at = feeling, m.now
             self.pending = feeling != "good"
@@ -226,7 +224,7 @@ class FeelLearner:
         unusual = self._unusual(feeling, right, m)
         before = {"form": self.day_form, "form_at": self.day_form_at, "feeling": self.last_feeling, "feeling_at": self.last_at,
                   "pending": self.pending, "ask_at": self.ask_at}
-        replaced = self._take(right, m)
+        replaced = self._take(feeling, right, m)
         if replaced is not None:
             before["replaced"] = replaced.as_dict()
         self.checking = {"at": m.now, **before} if unusual else None
@@ -278,6 +276,9 @@ class FeelLearner:
         if reason in KEEP_TODAY:
             self.special = reason
             self.special_until = m.now + ((NEXT_MORNING - m.hour) % 24 or 24) * 3600
+            # The answer no longer counts as learned, so today has to carry all of it: the target stays where it was asked
+            asked = Moment(answer.time, answer.hour, answer.weekend, answer.outdoor, answer.preset, m.base)
+            self._today(self.last_feeling, m.base + answer.diff, asked)
         else:
             self.day_form, self.day_form_at = check["form"], check["form_at"]
             self.pending = False
@@ -290,17 +291,33 @@ class FeelLearner:
         """The last answers that do not count, with their reason."""
         return [{"reason": a.reason, "at": a.time} for a in self.answers if a.reason][-count:][::-1]
 
-    def _take(self, right: float, m: Moment) -> "Answer | None":
+    def _take(self, feeling: str, right: float, m: Moment, reason: str | None = None) -> "Answer | None":
+        """Keep an answer and let it act today. With a reason it acts but is not learned."""
         last = self.answers[-1] if self.answers else None
         replaced = None
         if last is not None and last.weight == 1.0 and 0 <= m.now - last.time < CORRECTION_SEC:
             # A second tap right after the first one means the first was wrong
             replaced = self.answers.pop()
-        self._remember(Answer(m.now, m.hour, m.weekend, m.outdoor, m.preset, right - m.base))
-        # Today counts at once: the target goes where it was asked, the rest fades
-        self.day_form = _clamp(right - m.base - self.learned_diff(m), -DAY_FORM_MAX, DAY_FORM_MAX)
-        self.day_form_at = m.now
+        self._remember(Answer(m.now, m.hour, m.weekend, m.outdoor, m.preset, right - m.base, 0.0 if reason else 1.0, reason))
+        self._today(feeling, right, m)
         return replaced
+
+    def _today(self, feeling: str | None, right: float, m: Moment) -> None:
+        """Today counts at once: the target goes where it was asked, the rest fades.
+
+        The target moves in half degrees. Rounded to the nearest one, a bit cool in a room just above
+        a half degree left the target where it was, and nothing happened: it goes to the next half degree
+        in the direction that was asked.
+        """
+        step = STEP.get(feeling, 0.0)
+        if step > 0:
+            right = ceil(right * 2 - 1e-6) / 2
+        elif step < 0:
+            right = floor(right * 2 + 1e-6) / 2
+        # Counted after the answer is kept as it will stay: an answer that is not learned must not be
+        # taken off as if it were, the target fell short of what was asked
+        self.day_form = _clamp(_clamp(right, LOW, HIGH) - m.base - self.learned_diff(m), -DAY_FORM_MAX, DAY_FORM_MAX)
+        self.day_form_at = m.now
 
     def hand_set(self, target: float, m: Moment) -> None:
         """A setpoint changed by hand in the thermostat mode says a little about what feels right."""

@@ -310,3 +310,53 @@ def test_setpoints_changed_by_hand_without_a_preset_are_not_kept_any_more():
         {"t": 3, "h": 9.0, "we": False, "o": 0.0, "p": "heat_none", "d": 1.0, "w": 1.0},
     ]}
     assert [(a.preset, a.weight) for a in FeelLearner(kept).answers] == [("heat_comfort", 0.4), ("heat_none", 1.0)]
+
+
+def test_a_bit_cool_always_moves_the_target_past_the_room():
+    for room in (21.0, 21.1, 21.2, 21.3, 21.4):
+        learner = FeelLearner()
+        m = Moment(1_800_000_000, 20.5, False, 4.0, "heat_none", 21.0)
+        target = learner.feel("cool", room, 21.5, m)
+        assert target - room >= 0.5, room  # enough for the radiators to start and the card to say so
+        assert tendency(room, target, True) == "warming"
+        learner = FeelLearner()
+        target = learner.feel("warm", room, 21.0, m)
+        assert room - target >= 0.5, room
+        assert tendency(room, target, True) == "cooling"
+
+
+def test_fits_leaves_the_target_at_the_room():
+    learner = FeelLearner()
+    m = Moment(1_800_000_000, 20.5, False, 4.0, "heat_none", 21.0)
+    assert learner.feel("good", 21.2, 21.5, m) == 21.0
+
+
+def test_an_answer_while_unwell_moves_the_room_as_far_as_one_that_is_learned():
+    """Today's answers are not learned, but they were taken off as if they were: the target stayed where it was."""
+    for feeling, expected in (("cool", 21.5), ("cold", 22.0), ("warm", 20.5), ("hot", 20.0)):
+        learner = FeelLearner()
+        m = Moment(1_800_000_000, 20.5, False, 4.0, "heat_none", 21.0)
+        learner.special, learner.special_until = "unwell", m.now + 6 * 3600  # said so in the afternoon
+        assert learner.feel(feeling, 21.0, 21.0, m) == expected, feeling
+        assert learner.answers[-1].reason == "unwell"
+        assert learner.learned_diff(m) == 0.0
+
+
+def test_the_reason_unwell_keeps_the_target_where_it_was_asked():
+    learner = FeelLearner()
+    m = Moment(1_800_000_000, 14.0, False, 2.0, "heat_comfort", 21.0)
+    learner.feel("good", 21.0, 21.0, m)
+    later = Moment(m.now + 3600, 15.0, False, 2.0, "heat_comfort", 21.0)
+    asked = learner.feel("cold", 21.0, 21.0, later)
+    assert asked == 22.0
+    assert learner.checking is not None
+    soon = Moment(later.now + 60, 15.0, False, 2.0, "heat_comfort", 21.0)
+    assert learner.explain("unwell", soon)
+    assert learner.target(soon) == asked  # saying why does not take the warmth back
+
+
+def test_an_answer_with_a_silent_sensor_moves_the_room_all_the_way():
+    learner = FeelLearner()
+    m = Moment(1_800_000_000, 19.0, False, 5.0, "heat_comfort", 21.0)
+    assert learner.feel("cool", None, 21.0, m, special="sensor") == 21.5
+    assert learner.learned_diff(m) == 0.0

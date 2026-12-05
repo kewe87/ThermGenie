@@ -136,6 +136,38 @@ def test_the_pi_regulator_still_warms_up_a_cold_room():
     assert end > 21.6
 
 
+def _stuck_evening(largest):
+    """A bedroom held at 0.3 K below its night target for three hours, valve limited to a share of its range."""
+    planner = ValvePlanner(_NotReady())
+    openings = []
+    for i in range(37):  # every five minutes
+        t = i * 300.0
+        wanted = planner.plan(t, 16.7, 17.0, -3.0, 76.0, largest) * largest / 100.0  # scaled like the thermostat does
+        sent = planner.command(t, min(wanted, largest))
+        openings.append(planner.last_valve if sent is None else sent)
+    return openings
+
+
+def test_the_pi_regulator_opens_a_cold_room_that_does_not_warm():
+    openings = _stuck_evening(30.0)
+    # The plain integral adds barely a percent an hour at a largest opening of 30 %, the room stayed cold
+    # all evening. Once it plainly does not warm, it opens further within the hours that matter.
+    assert openings[-1] - openings[0] >= 10.0
+    assert openings[-1] <= 30.0
+
+
+def test_a_room_that_warms_keeps_the_calm_pi_regulator():
+    planner = ValvePlanner(_NotReady())
+    for i in range(37):
+        t = i * 300.0
+        room = 16.7 + 0.2 * t / 3600.0  # rises 0.2 K an hour: it is on its way
+        planner.command(t, planner.plan(t, round(room, 2), 17.0, -3.0, 76.0, 30.0) * 0.3)
+    calm = ValvePlanner(_NotReady())
+    calm.pi_integral = None
+    calm.plan(0.0, 16.7, 17.0, -3.0, 76.0, 30.0)
+    assert planner.pi_integral < calm.pi_integral + 10.0 * 0.3 * 3.0 + 1.0  # no more than the plain gain added
+
+
 def test_a_room_that_stayed_too_warm_does_not_reopen_at_the_old_level():
     planner = ValvePlanner(_NotReady())
     for i in range(10):  # an hour of holding at the target builds the integral

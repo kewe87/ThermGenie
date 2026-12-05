@@ -524,6 +524,8 @@ class ValvePlanner:
         self.last_time = now
         error = target - room
         slope = self.slope(now, room)
+        settled = self._sent_at is not None and now - self._sent_at > min(2 * self.model.best.tau_min * 60.0, TRIM_FAST_WAIT_MAX)
+        starved = settled and error > TRIM_FAST_ERROR and slope < TRIM_FAST_SLOPE
         if not (self.model.ready or (self.mode == "model" and self.model.fits(KEEP_RMSE))):
             self.mode = "pi"
             need = _clamp(1.5 * (target - outdoor), 5.0, 60.0)
@@ -542,16 +544,19 @@ class ValvePlanner:
                 low = min(floor, self.pi_integral)
                 self.pi_integral = _clamp(self.pi_integral + PI_KI * error * hours, low, PI_I_MAX)
             elif ahead_error > -0.2:
-                # Only the real distance fills the integral, the forecast must not wind it up
-                self.pi_integral = _clamp(self.pi_integral + PI_KI * min(error, ahead_error) * hours, floor, PI_I_MAX)
+                # Only the real distance fills the integral, the forecast must not wind it up.
+                # A cold room that does not warm gets the fast correction of the model as well, counted in
+                # real valve percent: the opening is scaled down to the largest one afterwards, at 30 % the
+                # plain gain would add barely one percent an hour and leave the room cold all evening.
+                ki = max(PI_KI, TRIM_FAST_GAIN * 100.0 / max(largest, VALVE_STEP)) if starved else PI_KI
+                self.pi_integral = _clamp(self.pi_integral + ki * min(error, ahead_error) * hours, floor, PI_I_MAX)
             if ahead_error < -0.2 or error < -PI_REOPEN:
                 return 0.0
             return _clamp(PI_KP * ahead_error + self.pi_integral, 0.0, 100.0)
         self.mode = "model"
         self.forecast = None
         gain = TRIM_GAIN if abs(error) <= TRIM_BAND else 0.0
-        settled = self._sent_at is not None and now - self._sent_at > min(2 * self.model.best.tau_min * 60.0, TRIM_FAST_WAIT_MAX)
-        if settled and ((error > TRIM_FAST_ERROR and slope < TRIM_FAST_SLOPE) or (error < -OVERSHOOT_FREE and slope > 0.0)):
+        if starved or (settled and error < -OVERSHOOT_FREE and slope > 0.0):
             # The room plainly does not follow the model, at a small opening a valve gives far less than a
             # straight line through its range says. The slow trim needs a day for that, the room is cold now.
             gain = TRIM_FAST_GAIN

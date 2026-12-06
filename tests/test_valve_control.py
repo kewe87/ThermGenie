@@ -156,6 +156,21 @@ def test_the_pi_regulator_opens_a_cold_room_that_does_not_warm():
     assert openings[-1] <= 30.0
 
 
+def test_closing_a_step_does_not_restart_the_wait_of_a_cold_room():
+    planner = ValvePlanner(_NotReady())
+    planner.plan(0.0, 16.6, 17.0, -2.0, 76.0, 30.0)
+    planner.command(0.0, 15.0)  # opened
+    for i in range(1, 7):
+        planner.plan(i * 300.0, 16.6, 17.0, -2.0, 76.0, 30.0)
+    planner.command(1800.0, 10.0)  # a plan shifts the valve down a step half an hour later
+    for i in range(7, 11):
+        planner.plan(i * 300.0, 16.6, 17.0, -2.0, 76.0, 30.0)
+    before = planner.pi_integral
+    planner.plan(11 * 300.0, 16.6, 17.0, -2.0, 76.0, 30.0)  # 55 min after the opening, 25 after the step down
+    # Counted from the opening the room has had its time: the fast correction acts, in real valve percent
+    assert planner.pi_integral - before >= 20.0 * 100.0 / 30.0 * 0.4 * 300.0 / 3600.0 - 0.01
+
+
 def test_a_room_that_warms_keeps_the_calm_pi_regulator():
     planner = ValvePlanner(_NotReady())
     for i in range(37):

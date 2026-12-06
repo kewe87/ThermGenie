@@ -524,7 +524,9 @@ class ValvePlanner:
         self.last_time = now
         error = target - room
         slope = self.slope(now, room)
-        settled = self._sent_at is not None and now - self._sent_at > min(2 * self.model.best.tau_min * 60.0, TRIM_FAST_WAIT_MAX)
+        # Only an opening needs time to show in the room. A plan that shifts the valve by a step, or even
+        # closes it, must not start the wait again: a cold room stayed cold for hours that way.
+        settled = self._opened_at is not None and now - self._opened_at > min(2 * self.model.best.tau_min * 60.0, TRIM_FAST_WAIT_MAX)
         starved = settled and error > TRIM_FAST_ERROR and slope < TRIM_FAST_SLOPE
         if not (self.model.ready or (self.mode == "model" and self.model.fits(KEEP_RMSE))):
             self.mode = "pi"
@@ -603,8 +605,11 @@ class ValvePlanner:
                     return None
                 if abs(wanted - last) < 2 * VALVE_STEP and since < VALVE_SMALL_GAP_SEC:
                     return None  # small corrections wait, every move costs battery
+        if last is None or wanted > last:
+            self._opened_at = now
         self.last_valve = wanted
         self._sent_at = now
         return wanted
 
     _sent_at: float | None = None
+    _opened_at: float | None = None  # when the valve was last opened further

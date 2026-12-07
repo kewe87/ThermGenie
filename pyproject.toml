@@ -1,0 +1,12 @@
+[tool.mypy]
+python_version = "3.14"
+files = ["custom_components/thermgenie"]
+strict = true
+ignore_missing_imports = true
+follow_imports = "silent"
+warn_unreachable = true
+
+# Home Assistant re-exports its public names without "as" or __all__
+[[tool.mypy.overrides]]
+module = ["homeassistant.*"]
+implicit_reexport = true

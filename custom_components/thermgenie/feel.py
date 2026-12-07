@@ -150,7 +150,8 @@ class FeelLearner:
         if answer.preset != m.preset:
             w *= OTHER_PRESET
         age_days = max(m.now - answer.time, 0.0) / 86400
-        return w * 0.5 ** (age_days / HALF_LIFE_DAYS)
+        decay: float = 0.5 ** (age_days / HALF_LIFE_DAYS)
+        return w * decay
 
     def learned_diff(self, m: Moment) -> float:
         """Return how far the right temperature lies from the preset, without the form of the day."""
@@ -222,7 +223,7 @@ class FeelLearner:
             self.ask_at = None
             return self.target(m)
         unusual = self._unusual(feeling, right, m)
-        before = {"form": self.day_form, "form_at": self.day_form_at, "feeling": self.last_feeling, "feeling_at": self.last_at,
+        before: dict[str, Any] = {"form": self.day_form, "form_at": self.day_form_at, "feeling": self.last_feeling, "feeling_at": self.last_at,
                   "pending": self.pending, "ask_at": self.ask_at}
         replaced = self._take(feeling, right, m)
         if replaced is not None:
@@ -309,7 +310,7 @@ class FeelLearner:
         a half degree left the target where it was, and nothing happened: it goes to the next half degree
         in the direction that was asked.
         """
-        step = STEP.get(feeling, 0.0)
+        step = STEP.get(feeling, 0.0) if feeling is not None else 0.0
         if step > 0:
             right = ceil(right * 2 - 1e-6) / 2
         elif step < 0:
@@ -377,7 +378,7 @@ class FeelLearner:
         }
 
     def reset(self) -> None:
-        self.__init__()
+        FeelLearner.__init__(self)
 
     def as_dict(self) -> dict[str, Any]:
         return {

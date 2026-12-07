@@ -18,7 +18,7 @@ Until the model knows the room well enough a simple PI regulator drives the valv
 
 from collections import deque
 from dataclasses import dataclass
-from math import exp, isfinite, sqrt
+from math import exp, inf, isfinite, sqrt
 from typing import Any
 
 FLOW_NORM = 40.0  # K of flow above the room that count as one unit of heat
@@ -270,6 +270,11 @@ class _Sample:
     heats: list[float]
 
 
+def _mse(estimator: Estimator) -> float:
+    """Return how far off an estimator is, one that knows nothing counts as the worst."""
+    return estimator.mse if estimator.mse is not None else inf
+
+
 class RoomModel:
     """Learns the room from what the valves did and how the temperature answered."""
 
@@ -303,9 +308,9 @@ class RoomModel:
         scored = seasoned or scored
         if not scored:
             return self.estimators[1]
-        leader = min(scored, key=lambda e: e.mse)
+        leader = min(scored, key=_mse)
         held = next((e for e in scored if e.tau_min == self._chosen), None)
-        if held is not None and leader.mse > SWITCH_RMSE**2 * held.mse:
+        if held is not None and _mse(leader) > SWITCH_RMSE**2 * _mse(held):
             return held
         self._chosen = leader.tau_min
         return leader
@@ -423,7 +428,7 @@ class RoomModel:
         }
 
     def reset(self) -> None:
-        self.__init__()
+        RoomModel.__init__(self)
 
     def as_dict(self) -> dict[str, Any]:
         return {

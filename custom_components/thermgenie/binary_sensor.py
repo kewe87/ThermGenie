@@ -1,11 +1,13 @@
 """What can go wrong in a thermostat, for the diagnosis of its device."""
 
+from typing import Any
+
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from . import ThermGenieConfigEntry
 from .const import CONF_LOCK, CONF_VALVES
 from .entity import ThermostatEntity
 
@@ -14,7 +16,7 @@ from .entity import ThermostatEntity
 PARALLEL_UPDATES = 0
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: ThermGenieConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     entities: list[BinarySensorEntity] = [Fault(entry, "fault"), SensorStale(entry, "sensor_stale")]
     if {**entry.data, **entry.options}.get(CONF_LOCK):
         entities.append(FrostBreak(entry, "frost_active"))
@@ -33,7 +35,7 @@ class Fault(ThermostatEntity, BinarySensorEntity):
         return bool(self.climate.faults)
 
     @property
-    def extra_state_attributes(self) -> dict:
+    def extra_state_attributes(self) -> dict[str, Any]:
         return {"faults": self.climate.faults}
 
 
@@ -59,7 +61,7 @@ class ValveStuck(ThermostatEntity, BinarySensorEntity):
         return bool(self.climate.valves.stuck)
 
     @property
-    def extra_state_attributes(self) -> dict:
+    def extra_state_attributes(self) -> dict[str, Any]:
         return {"valves": dict(self.climate.valves.stuck)}
 
 

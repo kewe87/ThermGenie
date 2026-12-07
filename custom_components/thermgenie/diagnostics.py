@@ -3,16 +3,16 @@
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
+from . import ThermGenieConfigEntry
 from .const import CONF_NOTIFY, CONF_PRESENCE
 
 # Who lives there and whose phone gets the messages is nobody else's business
 TO_REDACT = {CONF_NOTIFY, CONF_PRESENCE}
 
 
-async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
+async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ThermGenieConfigEntry) -> dict[str, Any]:
     """Return the diagnostics of one thermostat."""
     runtime = entry.runtime_data
     climate = runtime.climate
@@ -24,7 +24,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "attributes": dict(state.attributes) if state else None,
         "faults": climate.faults if climate is not None else None,
         "devices": {
-            device.entity_id: dict(hass.states.get(device.entity_id).attributes) if hass.states.get(device.entity_id) else None
+            device.entity_id: dict(device_state.attributes) if (device_state := hass.states.get(device.entity_id)) else None
             for device in (climate.devices if climate is not None else [])
         },
         "learned": runtime.stored(),

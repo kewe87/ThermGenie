@@ -1,6 +1,7 @@
 """Watch the valves: a radiator that was told to close and stays open gets a warning."""
 
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from homeassistant.components.climate import HVACAction, HVACMode
 
@@ -9,6 +10,9 @@ from homeassistant.util import dt as dt_util
 
 from .const import CONF_VALVE_LIMIT, CONF_VALVE_WAIT, CONF_VALVES
 from .messages import say
+
+if TYPE_CHECKING:
+    from .climate import ThermGenieClimate, Device
 
 ROOM_WINDOW = timedelta(minutes=45)  # nothing heated for this long, and this is how far back the rise is measured
 ROOM_LATE = timedelta(minutes=20)  # still rising in the last part: after-heat has flattened by then
@@ -22,16 +26,18 @@ ROOM_FALL = 0.3  # falling again by this much from the peak ends the warning
 def valve_position(hass: HomeAssistant, entity: str) -> float | None:
     """Return the opening of a valve in percent, None if it does not report."""
     state = hass.states.get(entity)
+    if state is None:
+        return None
     try:
         return float(state.state)
-    except (AttributeError, ValueError):
+    except ValueError:
         return None
 
 
 class ValveWatch:
     """Compares what a radiator was told with what its valve does. A locked room escalates on its own."""
 
-    def __init__(self, climate) -> None:
+    def __init__(self, climate: "ThermGenieClimate") -> None:
         self.climate = climate
         self.conf = climate.conf
         self._open_since: dict[str, datetime] = {}
@@ -41,7 +47,7 @@ class ValveWatch:
         self._samples: list[tuple[datetime, float, float | None]] = []
         self._warned_peak: float | None = None
 
-    def _should_be_closed(self, device) -> bool:
+    def _should_be_closed(self, device: "Device") -> bool:
         """Only a clear command counts: valves stay partly open up to some kelvin above a setpoint on their own."""
         if self.climate.device_state(device) is None or device.command is None:
             return False
@@ -66,7 +72,7 @@ class ValveWatch:
                 self.stuck[device.entity_id] = position
                 await self._async_warn(device, position)
 
-    async def _async_warn(self, device, position: float) -> None:
+    async def _async_warn(self, device: "Device", position: float) -> None:
         hass = self.climate.hass
         name = self.climate.device_name(device)
         message = say(hass, "valve_watch_body", device=name, valve=int(position), minutes=int(self.conf[CONF_VALVE_WAIT]))

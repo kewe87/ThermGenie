@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime
 import logging
+from typing import TYPE_CHECKING
 
 from homeassistant.components.climate import HVACMode
 from homeassistant.core import Event, EventStateChangedData, callback
@@ -13,18 +14,21 @@ from .messages import say
 from .valves import valve_position
 from .const import CONF_LOCK, CONF_LOCK_FROST_OFF, CONF_LOCK_FROST_ON, CONF_LOCK_WAIT, CONF_VALVES
 
+if TYPE_CHECKING:
+    from .climate import ThermGenieClimate
+
 _LOGGER = logging.getLogger(__name__)
 
 
 class HeatLock:
     """Switches the heating off again at once. Below the frost limit the lock is set aside until the room is warmer."""
 
-    def __init__(self, climate) -> None:
+    def __init__(self, climate: "ThermGenieClimate") -> None:
         self.climate = climate
         self.conf = climate.conf
         self.frost_active = False
         self._frost_ended: datetime | None = None
-        self._task: asyncio.Task | None = None
+        self._task: asyncio.Task[None] | None = None
         self._closed = asyncio.Event()
 
     @property

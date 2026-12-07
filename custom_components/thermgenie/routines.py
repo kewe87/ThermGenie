@@ -2,11 +2,11 @@
 
 from datetime import datetime, timedelta
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.climate import HVACAction, HVACMode
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import Event, EventStateChangedData, callback
+from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, State, callback
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_change
 from homeassistant.util import dt as dt_util
 
@@ -54,6 +54,9 @@ from .const import (
     HOLD_SEC,
 )
 
+if TYPE_CHECKING:
+    from .climate import ThermGenieClimate
+
 _LOGGER = logging.getLogger(__name__)
 
 INVALID = (None, STATE_UNAVAILABLE, STATE_UNKNOWN)
@@ -72,14 +75,14 @@ FIXED_GRACE = timedelta(minutes=30)  # the fixed time of today still counts this
 class Routines:
     """Sleep, wake-up, way home, heat guard, drying limit, boost time and the night cascade."""
 
-    def __init__(self, climate) -> None:
+    def __init__(self, climate: "ThermGenieClimate") -> None:
         self.climate = climate
         self.conf = climate.conf
         self.guard_last: float | None = None
         self._guard_since: datetime | None = None
         self._dry_since: datetime | None = None
         self._last_cycle: datetime | None = None
-        self._boost_timer = None
+        self._boost_timer: CALLBACK_TYPE | None = None
         self._boost_until: datetime | None = None
         self._coming = False
         self.air_running = False
@@ -88,17 +91,20 @@ class Routines:
 
     def settings_changed(self) -> None:
         """The mask delivers floats, a fan only takes whole percentages."""
-        self._cascade = CascadeSettings(**{field: type(default)(self.conf[key]) for key, (field, default) in CASCADE_NUMBERS.items()})
+        values: dict[str, Any] = {field: type(default)(self.conf[key]) for key, (field, default) in CASCADE_NUMBERS.items()}
+        self._cascade = CascadeSettings(**values)
 
-    def _state(self, key: str):
+    def _state(self, key: str) -> State | None:
         entity = self.conf.get(key)
         return self.climate.hass.states.get(entity) if entity else None
 
     def _number(self, key: str) -> float | None:
         state = self._state(key)
+        if state is None:
+            return None
         try:
             return float(state.state)
-        except (AttributeError, ValueError):
+        except ValueError:
             return None
 
     def status(self, now: datetime) -> dict[str, Any]:
@@ -289,7 +295,7 @@ class Routines:
         self._last_cycle = now
 
     @callback
-    def _on_wake(self, _event: Event) -> None:
+    def _on_wake(self, _event: Event[EventStateChangedData]) -> None:
         """Show a changed alarm right away, the cycle may be minutes off."""
         self.climate.async_write_ha_state()
 
@@ -358,7 +364,7 @@ class Routines:
         room = self.climate.real_temperature()
         if other is None or room is None:
             return False
-        return abs(other - room) >= self.conf[CONF_AIR_OFF if self.air_running else CONF_AIR_ON]
+        return bool(abs(other - room) >= self.conf[CONF_AIR_OFF if self.air_running else CONF_AIR_ON])
 
     async def _async_air(self) -> None:
         """Only a fan started here is stopped here, one switched on by hand stays as it is."""
@@ -485,11 +491,11 @@ class Routines:
                 return True
         return False
 
-    def _sleep_hours(self, now: datetime, focus) -> float:
+    def _sleep_hours(self, now: datetime, focus: State) -> float:
         start = self._state(CONF_CASCADE_START)
         stamp = start.attributes.get("timestamp") if start else None
         if stamp is not None and 0 <= (hours := (now.timestamp() - stamp) / 3600) < 16:
-            return round(hours, 3)
+            return round(float(hours), 3)
         return round((now - focus.last_changed).total_seconds() / 3600, 3)
 
     async def _async_cascade(self, now: datetime) -> None:

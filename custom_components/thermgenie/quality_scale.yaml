@@ -81,4 +81,4 @@ rules:
   inject-websession:
     status: exempt
     comment: No web requests.
-  strict-typing: todo
+  strict-typing: done

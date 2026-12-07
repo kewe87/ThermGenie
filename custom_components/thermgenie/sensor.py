@@ -1,15 +1,17 @@
 """The humidity values of the room and what the regulation is doing, as sensors with history."""
 
 from datetime import datetime
+from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
+from . import ThermGenieConfigEntry
 from .const import CONF_HUMIDITY, CONF_VALVE_CONTROL, CONF_LEARN, CONF_SLEEP, CONF_TUNING, CONF_WAKE, DEFAULTS, TUNING_MANUAL
+from .climate import Device
 from .entity import ThermostatEntity
 from .optimizer import PHASES_PER_STEP
 from .settings import heating
@@ -19,9 +21,10 @@ from .settings import heating
 PARALLEL_UPDATES = 0
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: ThermGenieConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     conf = {**entry.data, **entry.options}
     climate = entry.runtime_data.climate
+    assert climate is not None  # the thermostat is set up before its helpers
     entities: list[SensorEntity] = [BlockedSensor(entry, "blocked_by")]
     entities += [DeviceCommandSensor(entry, device) for device in climate.devices]
     entities += [TendencySensor(entry, "tendency"), FeelingSensor(entry, "feeling")]
@@ -47,7 +50,7 @@ class ComfortValueSensor(ThermostatEntity, SensorEntity):
 
     @property
     def native_value(self) -> float | None:
-        return self.climate.comfort_values()[self.translation_key]
+        return self.climate.comfort_values()[self._key]
 
 
 class BlockedSensor(ThermostatEntity, SensorEntity):
@@ -70,9 +73,9 @@ class DeviceCommandSensor(ThermostatEntity, SensorEntity):
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_state_class = SensorStateClass.MEASUREMENT
 
-    def __init__(self, entry: ConfigEntry, device) -> None:
+    def __init__(self, entry: ThermGenieConfigEntry, device: Device) -> None:
         super().__init__(entry, "device_command", f"device_command_{device.entity_id}")
-        state = entry.runtime_data.climate.hass.states.get(device.entity_id)
+        state = self.climate.hass.states.get(device.entity_id)
         self._attr_translation_placeholders = {"device": state.name if state else device.entity_id}
         self._device = device
 
@@ -81,7 +84,7 @@ class DeviceCommandSensor(ThermostatEntity, SensorEntity):
         return self._device.command if isinstance(self._device.command, float) else None
 
     @property
-    def extra_state_attributes(self) -> dict:
+    def extra_state_attributes(self) -> dict[str, Any]:
         regulator = self._device.regulator
         return {"offset": self._device.offset, "brake": round(regulator.d_offset, 2), "integral": round(regulator.integral, 2)}
 
@@ -102,7 +105,7 @@ class _Learned(ThermostatEntity, SensorEntity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     @property
-    def _last(self) -> dict | None:
+    def _last(self) -> dict[str, Any] | None:
         history = self._runtime.learner.history
         return history[-1] if history else None
 
@@ -119,7 +122,7 @@ class OvershootSensor(_Learned):
         return self._last.get("overshoot") if self._last else None
 
     @property
-    def extra_state_attributes(self) -> dict:
+    def extra_state_attributes(self) -> dict[str, Any]:
         return {**(self._last or {}), "phases": len(self._runtime.learner.history)}
 
 
@@ -133,7 +136,7 @@ class BrakeFactorSensor(_Learned):
         return self._last.get("factor", 1.0) if self._last else 1.0
 
     @property
-    def extra_state_attributes(self) -> dict:
+    def extra_state_attributes(self) -> dict[str, Any]:
         return dict(self._runtime.learner.factors)
 
 
@@ -151,7 +154,7 @@ class TuningSensor(ThermostatEntity, SensorEntity):
         return "proposal" if self._runtime.optimizer.proposal else "collecting"
 
     @property
-    def extra_state_attributes(self) -> dict:
+    def extra_state_attributes(self) -> dict[str, Any]:
         optimizer = self._runtime.optimizer
         return {
             "phases": len(optimizer.phases),
@@ -189,7 +192,7 @@ class ValveOpeningSensor(ThermostatEntity, SensorEntity):
         return status["valve"] if status else None
 
     @property
-    def extra_state_attributes(self) -> dict:
+    def extra_state_attributes(self) -> dict[str, Any]:
         return self.climate.valve_status() or {}
 
 
@@ -215,6 +218,6 @@ class FeelingSensor(ThermostatEntity, SensorEntity):
         return self.climate.runtime.feel.last_feeling
 
     @property
-    def extra_state_attributes(self) -> dict:
+    def extra_state_attributes(self) -> dict[str, Any]:
         feel = self.climate.runtime.feel
         return {"answers": sum(1 for a in feel.answers if a.weight == 1.0), "asking": feel.ask_at is not None}

@@ -96,7 +96,7 @@ class PhaseObserver:
 
     def _result(self, now: float, room: float) -> dict[str, Any]:
         reached = self.reached_at is not None
-        rise = (self.reached_at if reached else now) - self.start
+        rise = (self.reached_at if self.reached_at is not None else now) - self.start
         progress = (self.target if reached else room) - self.start_temp
         return {
             "start": self.start,
@@ -158,13 +158,16 @@ class Optimizer:
         self.history = [*self.history, phase][-50:]
         if len(self.phases) < PHASES_PER_STEP:
             return None
-        self.measured = measure(self.phases)
+        measured = self.measured = measure(self.phases)
         self.phases = []
         self.blocked = {reason: left - 1 for reason, left in self.blocked.items() if left > 1}
-        if apply and self._take_back():
+        if apply and self._take_back(measured["score"]) and self.best is not None:
             return self._move("back", self.best["kp_factor"], self.best["ki_factor"], now)
 
-        reason = advice(self.measured)
+        reason = advice(measured)
+        if reason is None:  # nothing to improve: the factors stay
+            self.proposal = None
+            return None
         kp_step, ki_step = STEPS.get(reason, (1.0, 1.0))
         kp, ki = _bounded(self.kp_factor * kp_step), _bounded(self.ki_factor * ki_step)
         if reason in self.blocked or (kp, ki) == (self.kp_factor, self.ki_factor):
@@ -175,10 +178,9 @@ class Optimizer:
         self.proposal = {"reason": reason, "kp_factor": kp, "ki_factor": ki}
         return self.proposal
 
-    def _take_back(self) -> bool:
+    def _take_back(self, score: float) -> bool:
         """Remember the best values so far and return whether the last step should be undone."""
         current = {"kp_factor": self.kp_factor, "ki_factor": self.ki_factor}
-        score = self.measured["score"]
         best = self.best
         if best is None or score <= best["score"] or current == {k: best[k] for k in current}:
             self.best = {**current, "score": score}

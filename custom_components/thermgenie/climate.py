@@ -1,11 +1,12 @@
 """The thermostat entity of ThermGenie."""
 
 import asyncio
+from functools import partial
 import inspect
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
-from typing import Any, Callable
+from typing import Any, Callable, NotRequired, TypedDict
 
 from homeassistant.components.climate import (
     ATTR_FAN_MODE,
@@ -19,9 +20,8 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfTemperature
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -29,6 +29,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
+from . import ThermGenieConfigEntry
 from .comfort import comfort, dew_point, humidex
 from .feel import FEELINGS, REASONS, Moment, tendency
 from .const import (
@@ -140,6 +141,14 @@ PASS_THROUGH = (HVACMode.DRY, HVACMode.FAN_ONLY)
 STORE_DELAY_SEC = 30
 
 
+class Profile(TypedDict):
+    """Target and preset of heating or cooling."""
+
+    target: float
+    preset: str
+    base: NotRequired[float]  # what the preset stands for, the learned feeling sits on top
+
+
 def feeling_for_step(delta: float) -> str:
     """Up a bit says a bit cool, far up cold; down a bit warm, far down too warm. Knob and voice assistant alike."""
     if abs(delta) < 0.25:
@@ -183,7 +192,7 @@ class Device:
 PARALLEL_UPDATES = 0
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: ThermGenieConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     """Create the thermostat of a config entry."""
     entry.runtime_data.add(async_add_entities, [ThermGenieClimate(entry)])
 
@@ -220,7 +229,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         | ClimateEntityFeature.TURN_OFF
     )
 
-    def __init__(self, entry: ConfigEntry) -> None:
+    def __init__(self, entry: ThermGenieConfigEntry) -> None:
         self._entry = entry
         self.conf = {**DEFAULTS, **entry.data, **entry.options}
         self.runtime = entry.runtime_data
@@ -241,12 +250,12 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
 
         self._mode = HVACMode.OFF
         self._resting_profile = "heat" if "heat" in self._roles else "cool"
-        self._profiles = {
+        self._profiles: dict[str, Profile] = {
             "heat": {"target": self.conf["heat_comfort"], "preset": PRESET_COMFORT},
             "cool": {"target": self.conf["cool_comfort"], "preset": PRESET_COMFORT},
         }
         self._window_open = False
-        self._window_timer = None
+        self._window_timer: CALLBACK_TYPE | None = None
         self._aired: tuple[datetime, float, float] | None = None  # closed at, room then, target then
         self._outdoor_blocked = False
         self._outdoor_since: tuple[bool, datetime] | None = None
@@ -260,17 +269,17 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         self.routines = Routines(self)
         self.lock = HeatLock(self)
         self.valves = ValveWatch(self)
-        self._hold_timer = None
+        self._hold_timer: CALLBACK_TYPE | None = None
         self._phase = PhaseTracker()
         self.wellbeing = False  # Thermal Wellbeing: the target follows how people feel
         self._reached_since: float | None = None
         self._tendency = "holding"
-        self._knob_timer = None
+        self._knob_timer: CALLBACK_TYPE | None = None
         self._knob_turn = 0.0
 
     def _heat_source(self) -> str:
         """Return what heats. An air conditioner that cannot heat leaves it to the radiators."""
-        source = self.conf[CONF_HEAT_SOURCE]
+        source: str = self.conf[CONF_HEAT_SOURCE]
         if source != HEAT_RADIATORS and not any(d.role == "heat" for d in self._devices):
             return HEAT_RADIATORS
         for device in self._devices:
@@ -406,7 +415,8 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
     def native_target_temperature(self) -> float | None:
         """Off means off, there is no target. Only a frost break has one."""
         if self.lock.frost_active:
-            return self.conf[CONF_LOCK_FROST_OFF]
+            frost_off: float = self.conf[CONF_LOCK_FROST_OFF]
+            return frost_off
         return None if self._mode == HVACMode.OFF else self.active_target
 
     target_temperature = native_target_temperature
@@ -455,15 +465,15 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         """Return what the integration calculates from temperature and humidity."""
         temperature = self.real_temperature()
         humidity = self._humidity()
-        dew = dew_point(temperature, humidity) if temperature is not None and humidity else None
-        if dew is None:
+        if temperature is None or not humidity:
             return {"humidex": None, "comfort_temperature": None, "dew_point": None}
+        dew = dew_point(temperature, humidity)
         return {"humidex": round(humidex(temperature, humidity), 2), "comfort_temperature": comfort(temperature, dew), "dew_point": round(dew, 2)}
 
     @callback
-    def async_write_ha_state(self) -> None:
+    def _async_write_ha_state(self) -> None:
         """Write the state, tell the helpers and keep the repair issues in step with the faults."""
-        super().async_write_ha_state()
+        super()._async_write_ha_state()
         self.runtime.updated()
         self._issues = async_sync_issues(self.hass, self._entry.entry_id, self.room, self.faults, self._issues)
 
@@ -557,7 +567,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         if not await self.lock.check():
             await self._async_regulate(force=True)
 
-    def _restore(self, last) -> None:
+    def _restore(self, last: State | None) -> None:
         if last is None:
             return
         if last.state in (HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF, *PASS_THROUGH):
@@ -611,7 +621,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         """
         state = self.hass.states.get(entity)
         other = self.hass.states.get(partner) if partner else None
-        if state is None or other is None:
+        if state is None or partner is None or other is None:
             return state.last_reported if state else None
         registry = er.async_get(self.hass)
         first, second = registry.async_get(entity), registry.async_get(partner)
@@ -659,7 +669,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         self._sensor_stale = not self._sensor_awaited
         return None
 
-    def _read_window(self, last=None) -> None:
+    def _read_window(self, last: State | None = None) -> None:
         """Read the window contact at the start. One that does not answer yet is taken as it was last seen."""
         entity = self.conf.get(CONF_WINDOW)
         state = self.hass.states.get(entity) if entity else None
@@ -768,7 +778,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         if new is not None and self._device_changed_by_hand(event.data["entity_id"], new):
             self.runtime.optimizer.observer.abort()
 
-    def _device_changed_by_hand(self, entity_id: str, state) -> bool:
+    def _device_changed_by_hand(self, entity_id: str, state: State) -> bool:
         """Return whether a device differs from its command although it had the time to take it."""
         if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             return False
@@ -778,7 +788,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
                 return settled and self._changed_by_hand(device, state)
         return False
 
-    def _changed_by_hand(self, device: Device, state) -> bool:
+    def _changed_by_hand(self, device: Device, state: State) -> bool:
         """Compare a device with its last command."""
         if device.command is None:
             return False
@@ -786,15 +796,15 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         if device.command == OFF:
             if HVACMode.OFF in (attributes.get("hvac_modes") or []):
                 return state.state != HVACMode.OFF
-            return attributes.get(ATTR_TEMPERATURE) != attributes.get("min_temp", self.min_temp)
+            return bool(attributes.get(ATTR_TEMPERATURE) != attributes.get("min_temp", self.min_temp))
         if isinstance(device.command, str):
             return state.state != device.command
         temperature = attributes.get(ATTR_TEMPERATURE)
         # A device may round a command to its own steps
         off_by = abs(temperature - device.command) if temperature is not None else 0
-        return state.state != (self._mode_role() or device.role) or off_by > (attributes.get("target_temp_step") or 0.5) / 2 + 0.01
+        return state.state != (self._mode_role() or device.role) or bool(off_by > (attributes.get("target_temp_step") or 0.5) / 2 + 0.01)
 
-    def _resend_lost(self, device: Device, state, now: datetime) -> None:
+    def _resend_lost(self, device: Device, state: State, now: datetime) -> None:
         """A radio command can get lost on its way: the device never reports it back and shows its old value.
 
         Then it is sent again. A device that keeps ignoring its commands is a fault the card shows.
@@ -868,7 +878,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         self._hold_timer = None
         self._hold_devices()
 
-    def _knob(self, entity_id: str, old, new) -> float | None:
+    def _knob(self, entity_id: str, old: State, new: State) -> float | None:
         """In Thermal Wellbeing a thermostat turned by hand is an answer: return how far it was turned from its command."""
         if not self.wellbeing or self.lock.enabled or self._mode == HVACMode.OFF:
             return None
@@ -1134,12 +1144,13 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         if role == "heat" and self.lock.enabled:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="heat_locked", translation_placeholders={"room": self.room})
 
-    async def async_handle_set_hvac_mode_service(self, hvac_mode: HVACMode) -> None:
+    # HA marks the service handlers final, but only they tell a call from outside from our own mode changes
+    async def async_handle_set_hvac_mode_service(self, hvac_mode: HVACMode) -> None:  # type: ignore[misc]
         if hvac_mode == HVACMode.HEAT:
             self._refuse_when_locked("heat")
         await super().async_handle_set_hvac_mode_service(hvac_mode)
 
-    async def async_handle_set_preset_mode_service(self, preset_mode: str) -> None:
+    async def async_handle_set_preset_mode_service(self, preset_mode: str) -> None:  # type: ignore[misc]
         self._refuse_when_locked(self.profile)
         await super().async_handle_set_preset_mode_service(preset_mode)
 
@@ -1217,7 +1228,8 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         """Return what the running preset stands for, the learned feeling sits on top."""
         profile = self._profiles[self.profile]
         if profile["preset"] != PRESET_NONE:
-            return self.conf[f"{self.profile}_{profile['preset']}"]
+            preset_value: float = self.conf[f"{self.profile}_{profile['preset']}"]
+            return preset_value
         return profile.get("base", profile["target"])
 
     def _moment(self) -> Moment:
@@ -1361,7 +1373,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         if reason in (*REASONS, "normal"):
             await self.async_explain_feeling(reason, event.data.get("reply_text"))
 
-    async def async_ask(self, title: str, message: str, actions: list[dict] | None = None, answering: bool = False) -> None:
+    async def async_ask(self, title: str, message: str, actions: list[dict[str, Any]] | None = None, answering: bool = False) -> None:
         """Push the question with one button per feeling, only to someone at home without a focus mode.
 
         A follow-up to an answer just given on the phone always goes out: whoever answered is awake.
@@ -1423,10 +1435,10 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         state = self.hass.states.get(device.entity_id)
         return state.name if state else device.entity_id
 
-    def device_state(self, device: Device):
+    def device_state(self, device: Device) -> State | None:
         return self._device_state(device)
 
-    def _device_state(self, device: Device):
+    def _device_state(self, device: Device) -> State | None:
         state = self.hass.states.get(device.entity_id)
         return None if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN) else state
 
@@ -1443,7 +1455,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
                 except Exception:  # noqa: BLE001
                     _LOGGER.debug("%s: the learned brake cannot be read", self.entity_id, exc_info=True)
             for device in self._devices:
-                await self._async_step(f"regulation of {device.entity_id}", lambda device=device: self._async_regulate_device(device, now, force, factor))
+                await self._async_step(f"regulation of {device.entity_id}", partial(self._async_regulate_device, device, now, force, factor))
             # The room temperature first, so the device judges on the room and not on its radiator
             await self._async_step("room temperature for the devices", lambda: self._async_feed_room_temperature(now))
             await self._async_step("valve control", lambda: self._async_valve_control(now, force))
@@ -1628,8 +1640,8 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         else:
             values = (opening, 100.0 - opening)
         for entity, value in zip((device.opening, device.closing), values):
-            state = self.hass.states.get(entity)
-            if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            state = self.hass.states.get(entity) if entity is not None else None
+            if entity is None or state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
                 continue  # asleep or gone, the next cycle tries again
             current = _as_float(state)
             if not force and current is not None and abs(current - value) < 0.5:
@@ -1653,12 +1665,13 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         outdoor = self._outdoor()
         # What the valve reports, not what was sent: a radio that lost its commands for hours made the model
         # learn that a wide open valve does not heat (sent 80 %, the valve stayed at 5 % for three hours)
-        openings = [_as_float(self.hass.states.get(d.opening)) if d.regulated else d.valve for d in devices]
-        if room is None or outdoor is None or self._sensor_stale or self._window_open or any(o is None for o in openings):
+        openings = [_as_float(self.hass.states.get(d.opening) if d.opening else None) if d.regulated else d.valve for d in devices]
+        known = [o for o in openings if o is not None]
+        if room is None or outdoor is None or self._sensor_stale or self._window_open or len(known) < len(openings):
             model.interrupt()  # nobody knows what the valves did, or the window spoils the balance
             return
         largest = float(self.conf.get(CONF_VALVE_MAX) or 100.0)
-        if model.observe(dt_util.utcnow().timestamp(), room, outdoor, sum(openings) / len(openings), self._flow(), largest):
+        if model.observe(dt_util.utcnow().timestamp(), room, outdoor, sum(known) / len(known), self._flow(), largest):
             self._save_learned()
 
     def valve_status(self) -> dict[str, Any] | None:
@@ -1676,7 +1689,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
             **self.runtime.model.summary(self.active_target, self._flow()),
         }
 
-    def _wanted(self, device: Device, state, now: datetime, force: bool) -> float | str:
+    def _wanted(self, device: Device, state: State, now: datetime, force: bool) -> float | str:
         """Return what the device should do: OFF, a pass-through mode or a setpoint."""
         was_shut, device.shut = device.shut, False  # only the regulation below keeps it
         device.valve, device.regulated, device.kept = None, False, False  # the device decides unless said otherwise below
@@ -1695,6 +1708,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
             device.last_run = None
             return self._mode.value
         role = self._mode_role()
+        assert role is not None  # off was answered above: no device acts then
         room = self._fresh_reference(role, now)
         if room is None and self._sensor_awaited:  # just started, the sensor will report in a moment
             device.kept = True
@@ -1741,7 +1755,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         over = round(room - self.active_target, 2)
         return over > CLOSE_RELEASE if was_shut else over >= CLOSE_ABOVE
 
-    def _fit(self, value: float, state) -> float:
+    def _fit(self, value: float, state: State) -> float:
         """Round to the regulation step and stay within the limits of the device."""
         step = self.conf[CONF_DTEMP] or 0.5
         value = round(value / step) * step
@@ -1749,7 +1763,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         high = state.attributes.get("max_temp", self.max_temp)
         return float(min(high, max(low, value)))
 
-    async def _async_send(self, device: Device, state, wanted: float | str) -> None:
+    async def _async_send(self, device: Device, state: State, wanted: float | str) -> None:
         """Send only what changed. A failed command is repeated in the next cycle."""
         modes = state.attributes.get("hvac_modes") or []
         try:
@@ -1784,7 +1798,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         device.answered = False
         await self._async_call(service, device, data)
 
-    async def _async_fan(self, device: Device, state, wanted: float | str) -> None:
+    async def _async_fan(self, device: Device, state: State, wanted: float | str) -> None:
         """Turn the fan of the air conditioner up while it has a lot to do."""
         if not self.conf[CONF_FAN_BOOST] or device.role != "cool":
             return

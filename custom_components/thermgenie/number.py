@@ -1,12 +1,12 @@
 """The numbers of the settings."""
 
 from homeassistant.components.number import NumberEntity, NumberMode
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from . import ThermGenieConfigEntry
 from .const import CONF_HEATERS, CONF_KD, CONF_KD_HEATERS, CONF_LOCK, CONF_OFFSETS, DEFAULTS, DOMAIN
 from .entity import SettingEntity
 from .settings import HEATER_KD, HEATER_OFFSET, NUMBERS, ORDERED, Setting
@@ -16,7 +16,7 @@ from .settings import HEATER_KD, HEATER_OFFSET, NUMBERS, ORDERED, Setting
 PARALLEL_UPDATES = 0
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: ThermGenieConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     conf = {**DEFAULTS, **entry.data, **entry.options}
     entities: list[NumberEntity] = [SettingNumber(entry, setting) for setting in NUMBERS if setting.applies(conf)]
     heaters = conf.get(CONF_HEATERS, [])
@@ -40,7 +40,7 @@ class SettingNumber(SettingEntity, NumberEntity):
 
     _attr_mode = NumberMode.BOX
 
-    def __init__(self, entry: ConfigEntry, setting: Setting, suffix: str | None = None) -> None:
+    def __init__(self, entry: ThermGenieConfigEntry, setting: Setting, suffix: str | None = None) -> None:
         super().__init__(entry, setting, suffix)
         self._attr_native_min_value = setting.low
         self._attr_native_max_value = setting.high
@@ -49,7 +49,8 @@ class SettingNumber(SettingEntity, NumberEntity):
 
     @property
     def native_value(self) -> float:
-        return self.conf[self.setting.key]
+        value: float = self.conf[self.setting.key]
+        return value
 
     async def async_set_native_value(self, value: float) -> None:
         merged = {**self.conf, self.setting.key: value}
@@ -61,7 +62,7 @@ class SettingNumber(SettingEntity, NumberEntity):
 class HeaterNumber(SettingNumber):
     """Offset or brake of one radiator in a room with several."""
 
-    def __init__(self, entry: ConfigEntry, setting: Setting, heater: str, store: str, default: float, name: str) -> None:
+    def __init__(self, entry: ThermGenieConfigEntry, setting: Setting, heater: str, store: str, default: float, name: str) -> None:
         super().__init__(entry, setting, f"{setting.key}_{heater}")
         self._attr_translation_placeholders = {"device": name}
         self._heater = heater
@@ -70,7 +71,8 @@ class HeaterNumber(SettingNumber):
 
     @property
     def native_value(self) -> float:
-        return self.conf.get(self._store, {}).get(self._heater, self._default)
+        value: float = self.conf.get(self._store, {}).get(self._heater, self._default)
+        return value
 
     async def async_set_native_value(self, value: float) -> None:
         await self._async_save({self._store: {**self.conf.get(self._store, {}), self._heater: value}})

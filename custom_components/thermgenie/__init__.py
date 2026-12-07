@@ -2,9 +2,8 @@
 
 from dataclasses import dataclass, field
 import logging
-from typing import Any, Callable, Iterable
-
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, Iterable
 
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
@@ -28,6 +27,9 @@ from .services import async_setup_services
 from .feel import FeelLearner
 from .valve_control import RoomModel
 
+if TYPE_CHECKING:
+    from .climate import ThermGenieClimate
+
 _LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -39,12 +41,12 @@ CARD_URL = "/thermgenie/thermgenie-card.js"
 class Runtime:
     """What the platforms of one thermostat share."""
 
-    store: Store
+    store: Store[dict[str, Any]]
     learner: Learner
     device: DeviceInfo
     optimizer: Optimizer
     listeners: list[Callable[[], None]] = field(default_factory=list)
-    climate: Any = None
+    climate: "ThermGenieClimate | None" = None
     live_options: dict[str, Any] | None = None  # options the running thermostat has taken over itself
     unique_ids: set[str] = field(default_factory=set)
     model: RoomModel = field(default_factory=RoomModel)  # what the valve control learned about the room
@@ -63,17 +65,20 @@ class Runtime:
     def add(self, async_add_entities: AddEntitiesCallback, entities: Iterable[Entity]) -> None:
         """Add entities and remember them, what is not added any more leaves the registry."""
         entities = list(entities)
-        self.unique_ids.update(entity.unique_id for entity in entities)
+        self.unique_ids.update(entity.unique_id for entity in entities if entity.unique_id is not None)
         async_add_entities(entities)
 
-    async def async_change(self, hass: HomeAssistant, entry: ConfigEntry, changes: dict[str, Any], reload: bool = False) -> None:
+    async def async_change(self, hass: HomeAssistant, entry: "ThermGenieConfigEntry", changes: dict[str, Any], reload: bool = False) -> None:
         """Save settings. The regulators keep what they know unless the change needs a new setup."""
         options = {**entry.options, **changes}
         if not reload:
             self.live_options = options
         hass.config_entries.async_update_entry(entry, options=options)
-        if not reload:
+        if not reload and self.climate is not None:
             await self.climate.async_settings_changed()
+
+
+type ThermGenieConfigEntry = ConfigEntry[Runtime]
 
 
 # They all follow the thermostat, so it comes first
@@ -90,7 +95,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, entry: ThermGenieConfigEntry) -> bool:
     """Version 2 has no season any more, version 3 knows a valve per radiator instead of one for the lock."""
     if entry.version > 3:
         return False
@@ -114,15 +119,14 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ThermGenieConfigEntry) -> bool:
     """Set up one thermostat."""
-    store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
+    store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
     device = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)}, name=entry.title, manufacturer="ThermGenie", model="Thermostat")
-    stored = await store.async_load() or {}
-    if not isinstance(stored, dict):
-        stored = {}
+    loaded: object = await store.async_load()
+    stored: dict[str, Any] = loaded if isinstance(loaded, dict) else {}
 
-    def restored(kind: Callable[[Any], Any], data: Any) -> Any:
+    def restored[T](kind: Callable[[Any], T], data: Any) -> T:
         """Build one of the learners from what was kept. Damaged data must not stop the thermostat, it starts afresh."""
         try:
             return kind(data)
@@ -149,24 +153,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ThermGenieConfigEntry) -> bool:
     """Unload one thermostat."""
     if not await hass.config_entries.async_unload_platforms(entry, [Platform.CLIMATE, *HELPERS]):
         return False
     # What was learned is written half a minute later. Set up again within that time, the thermostat read
     # the old file and its next save wrote over what was still on its way: so it is written now.
-    runtime: Runtime = entry.runtime_data
+    runtime = entry.runtime_data
     await runtime.store.async_save(runtime.stored())
     return True
 
 
-async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def _async_reload(hass: HomeAssistant, entry: ThermGenieConfigEntry) -> None:
     """Apply changed options, unless the thermostat has already taken them over."""
     if dict(entry.options) == entry.runtime_data.live_options:
         return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
-async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_remove_entry(hass: HomeAssistant, entry: ThermGenieConfigEntry) -> None:
     """A deleted thermostat takes what it had learned with it."""
-    await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}").async_remove()
+    await Store[dict[str, Any]](hass, 1, f"{DOMAIN}.{entry.entry_id}").async_remove()

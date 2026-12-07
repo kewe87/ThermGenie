@@ -3,11 +3,11 @@
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from . import ThermGenieConfigEntry
 from .const import DEFAULTS
 from .entity import SettingEntity, ThermostatEntity
 from .settings import ROUTINES, SWITCHES
@@ -17,7 +17,7 @@ from .settings import ROUTINES, SWITCHES
 PARALLEL_UPDATES = 0
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: ThermGenieConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     conf = {**DEFAULTS, **entry.data, **entry.options}
     entry.runtime_data.add(
         async_add_entities,
@@ -46,7 +46,7 @@ class RoutineSwitch(ThermostatEntity, SwitchEntity):
 
     _attr_entity_category = EntityCategory.CONFIG
 
-    def __init__(self, entry: ConfigEntry, routine: str) -> None:
+    def __init__(self, entry: ThermGenieConfigEntry, routine: str) -> None:
         super().__init__(entry, f"routine_{routine}")
         self._routine = routine
 

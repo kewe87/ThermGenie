@@ -3,10 +3,10 @@
 from datetime import time
 
 from homeassistant.components.time import TimeEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from . import ThermGenieConfigEntry
 from .const import DEFAULTS
 from .entity import SettingEntity
 from .settings import TIMES
@@ -16,7 +16,7 @@ from .settings import TIMES
 PARALLEL_UPDATES = 0
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: ThermGenieConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     conf = {**DEFAULTS, **entry.data, **entry.options}
     entry.runtime_data.add(async_add_entities, [SettingTime(entry, setting) for setting in TIMES if setting.applies(conf)])
 

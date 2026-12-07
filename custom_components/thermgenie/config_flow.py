@@ -3,12 +3,12 @@
 import logging
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import ConfigEntry, ConfigEntryBaseFlow, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import section
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, selector
-import voluptuous as vol
+import probatio as vol
 
 from .ai import ENTITY_FIELDS, async_suggest
 from .const import (
@@ -137,7 +137,7 @@ def _section(name: str, fields: dict[Any, Any], collapsed: bool = False) -> dict
     return {vol.Required(name): section(vol.Schema(fields), {"collapsed": collapsed})}
 
 
-class _Steps:
+class _Steps(ConfigEntryBaseFlow):
     """The pages, shared by the setup wizard and the settings menu."""
 
     values: dict[str, Any]

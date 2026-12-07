@@ -122,6 +122,7 @@ from .learning import PhaseTracker
 from .lock import HeatLock
 from .messages import say
 from .regulator import Regulator
+from .repairs import async_clear_issues, async_sync_issues
 from .routines import Routines
 from .valves import ValveWatch
 from .valve_control import ValvePlanner
@@ -254,6 +255,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         self._known: dict[str, tuple[datetime, float]] = {}  # the last reference per role, bridges a short gap
         self._started = dt_util.utcnow()
         self._broken: set[str] = set()  # steps of the regulation that failed with an error of our own
+        self._issues: set[str] = set()  # kinds of faults shown as repair issues
         self.mode_since = dt_util.utcnow()
         self.routines = Routines(self)
         self.lock = HeatLock(self)
@@ -460,8 +462,10 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
 
     @callback
     def async_write_ha_state(self) -> None:
+        """Write the state, tell the helpers and keep the repair issues in step with the faults."""
         super().async_write_ha_state()
         self.runtime.updated()
+        self._issues = async_sync_issues(self.hass, self._entry.entry_id, self.room, self.faults, self._issues)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -538,6 +542,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         self.async_on_remove(self._cancel_window_timer)
         self.async_on_remove(self._cancel_hold_timer)
         self.async_on_remove(self._cancel_knob_timer)
+        self.async_on_remove(lambda: async_clear_issues(self.hass, self._entry.entry_id, self._issues))
         if valves := list(self.conf.get(CONF_VALVES, {}).values()):
             self.async_on_remove(async_track_state_change_event(self.hass, valves, self._on_valve))
         self.async_on_remove(self.hass.bus.async_listen("mobile_app_notification_action", self._on_push_answer))

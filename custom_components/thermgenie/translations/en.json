@@ -986,5 +986,39 @@
     "limits_order": {
       "message": "The lower limit has to stay below the upper one."
     }
+  },
+  "issues": {
+    "fault_internal": {
+      "title": "{room}: internal error",
+      "description": "Part of the regulation failed with an internal error. The rest goes on. The Home Assistant log has the details, please report it as an issue."
+    },
+    "fault_sensor": {
+      "title": "{room}: room sensor failed",
+      "description": "The room sensor has not reported for too long. Until it is back the radiator thermostats regulate on their own sensor, the room may get too cold or too warm."
+    },
+    "fault_window": {
+      "title": "{room}: window contact not reachable",
+      "description": "The window contact cannot be reached. An open window may go unnoticed."
+    },
+    "fault_device": {
+      "title": "{room}: device not reachable",
+      "description": "Not reachable: {devices}. ThermGenie cannot control it until it is back."
+    },
+    "fault_command": {
+      "title": "{room}: device does not take commands",
+      "description": "{devices} does not take its commands, although they were sent several times. Check its radio link or batteries."
+    },
+    "fault_no_heat": {
+      "title": "{room}: radiator does not get warm",
+      "description": "The valves are open but the room does not get warmer. Is the heating running, is the radiator bled?"
+    },
+    "fault_room": {
+      "title": "{room}: valve open without heating",
+      "description": "A valve is open although nothing is heating. Energy may be wasted."
+    },
+    "fault_valve": {
+      "title": "{room}: valve does not close",
+      "description": "Valve does not close: {devices}. Check whether it is stuck."
+    }
   }
 }

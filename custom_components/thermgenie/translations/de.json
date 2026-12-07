@@ -986,5 +986,39 @@
     "limits_order": {
       "message": "Die untere Grenze muss unter der oberen bleiben."
     }
+  },
+  "issues": {
+    "fault_internal": {
+      "title": "{room}: interner Fehler",
+      "description": "Ein Teil der Regelung ist mit einem internen Fehler abgebrochen, der Rest läuft weiter. Details stehen im Home-Assistant-Protokoll, bitte als Issue melden."
+    },
+    "fault_sensor": {
+      "title": "{room}: Raumfühler ausgefallen",
+      "description": "Der Raumfühler meldet sich zu lange nicht. Bis er zurück ist, regeln die Heizkörperthermostate auf ihren eigenen Fühler, der Raum kann zu kalt oder zu warm werden."
+    },
+    "fault_window": {
+      "title": "{room}: Fensterkontakt nicht erreichbar",
+      "description": "Der Fensterkontakt ist nicht erreichbar. Ein offenes Fenster wird womöglich nicht bemerkt."
+    },
+    "fault_device": {
+      "title": "{room}: Gerät nicht erreichbar",
+      "description": "Nicht erreichbar: {devices}. ThermGenie kann es erst wieder steuern, wenn es zurück ist."
+    },
+    "fault_command": {
+      "title": "{room}: Gerät nimmt keine Befehle an",
+      "description": "{devices} nimmt seine Befehle nicht an, obwohl sie mehrfach gesendet wurden. Funkverbindung oder Batterien prüfen."
+    },
+    "fault_no_heat": {
+      "title": "{room}: Heizkörper wird nicht warm",
+      "description": "Die Ventile sind offen, aber der Raum wird nicht wärmer. Läuft die Heizung, ist der Heizkörper entlüftet?"
+    },
+    "fault_room": {
+      "title": "{room}: Ventil offen ohne Heizen",
+      "description": "Ein Ventil ist offen, obwohl nicht geheizt wird. Dabei kann Energie verloren gehen."
+    },
+    "fault_valve": {
+      "title": "{room}: Ventil schließt nicht",
+      "description": "Ventil schließt nicht: {devices}. Prüfen, ob es klemmt."
+    }
   }
 }

@@ -17,6 +17,10 @@ a first overview, the [README](../../README.en.md) is enough.
 8. [Entities and services](#8-entities-and-services)
 9. [Messages](#9-messages)
 10. [Troubleshooting](#10-troubleshooting)
+11. [How data is updated](#11-how-data-is-updated)
+12. [Examples and use cases](#12-examples-and-use-cases)
+13. [Known limitations](#13-known-limitations)
+14. [Removal](#14-removal)
 
 ## 1. Basic principle
 
@@ -626,3 +630,60 @@ Urgent and critical levels use the format of the iOS Companion app. Other receiv
 | Optimization shows only "Measuring" for a long time | It takes five clean phases from a gap of 0.5 K. Check the diagnostic attribute *phases*. |
 | Setting missing on the device page | Disabled at first: enable it in the entity list. Heating values are hidden with a heating lock. |
 | Card shows an old state | Clear the browser cache or reload the app. |
+
+**Repairs and diagnostics:** Every fault on the card also appears under *Settings → Repairs* and disappears by itself once it is
+fixed. For a bug report, download the diagnostics on the ThermGenie device (*⋮ → Download diagnostics*). They contain the
+settings, the state, the faults and what was learned; the notify service and the presence entity are left out.
+
+## 11. How data is updated
+
+ThermGenie polls nothing. It follows the state changes of the room sensor, the devices, the window contact and the other
+entities it uses, and it regulates once more every *regulation period* (5 minutes by default). A room sensor that sends nothing
+for the *sensor timeout* (120 minutes by default) counts as failed. Settings changed in the options are taken over without a
+restart; what was learned is saved half a minute after a change and when Home Assistant stops.
+
+## 12. Examples and use cases
+
+**One room, several radiators:** living room and kitchen as one open space with two radiator thermostats and one sensor at the
+couch. ThermGenie regulates both on the couch sensor, each with its own offset.
+
+**Heating and air conditioning:** a bedroom with a radiator and an air conditioner. In winter the radiator heats, in summer the
+air conditioner cools, and the night cascade cools down with the fan while you sleep.
+
+**Telling how it feels:** with *Thermal Wellbeing* a button on the dashboard or a voice command is enough:
+
+```yaml
+action: thermgenie.feel
+target:
+  entity_id: climate.living_room
+data:
+  feeling: cool  # cold, cool, good, warm or hot
+```
+
+**Holiday:** switch the wake-up heating off while you are away, for example from a calendar:
+
+```yaml
+action: thermgenie.set_routine
+target:
+  entity_id: climate.bedroom
+data:
+  routine: wake
+  enabled: false
+```
+
+## 13. Known limitations
+
+- One thermostat per room with one room sensor. Without a sensor that reports, the devices regulate on their own.
+- At most six radiator thermostats and one air conditioner per room.
+- Direct valve control needs devices that offer a valve opening as a number entity (for example a Sonoff TRVZB via Zigbee2MQTT).
+  Devices without one, such as the HM-CC-RT-DN, are regulated by their setpoint.
+- Changes of the setpoint below 0.5 K are not sent, to spare batteries and radio.
+- Urgent and critical messages use the format of the iOS Companion app, other receivers send them as normal messages.
+- Deleting a thermostat deletes what it learned.
+
+## 14. Removal
+
+1. *Settings → Devices & services → ThermGenie*, delete each thermostat with *⋮ → Delete*. Its entities, its device and what it
+   learned are removed with it. The radiator thermostats keep their last setpoint.
+2. Remove the ThermGenie card from your dashboards.
+3. In HACS, open ThermGenie and choose *⋮ → Remove*, then restart Home Assistant.

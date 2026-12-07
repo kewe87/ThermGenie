@@ -17,6 +17,10 @@ sich einstellen lassen. Für einen ersten Überblick genügt die [README](../../
 8. [Entitäten und Dienste](#8-entitäten-und-dienste)
 9. [Meldungen](#9-meldungen)
 10. [Fehlersuche](#10-fehlersuche)
+11. [Wie die Daten aktuell bleiben](#11-wie-die-daten-aktuell-bleiben)
+12. [Beispiele und Anwendungsfälle](#12-beispiele-und-anwendungsfälle)
+13. [Bekannte Grenzen](#13-bekannte-grenzen)
+14. [Entfernen](#14-entfernen)
 
 ## 1. Grundprinzip
 
@@ -632,3 +636,61 @@ Dringende und kritische Stufen sind Angaben im Format der iOS-Companion-App. And
 | Optimierung zeigt lange nur „Misst“ | Es braucht fünf saubere Phasen ab 0,5 K Abstand. Diagnose-Attribut *phases* prüfen. |
 | Einstellung fehlt auf der Geräteseite | Zunächst deaktiviert: In der Entitätenliste aktivieren. Bei Heizsperre sind Heizwerte ausgeblendet. |
 | Karte zeigt alten Stand | Browser-Cache leeren oder die App neu laden. |
+
+**Reparaturen und Diagnose:** Jede Störung der Karte erscheint auch unter *Einstellungen → Reparaturen* und verschwindet von
+selbst, sobald sie behoben ist. Für eine Fehlermeldung die Diagnose am ThermGenie-Gerät herunterladen (*⋮ → Diagnose
+herunterladen*). Sie enthält Einstellungen, Zustand, Störungen und das Gelernte; Benachrichtigungsdienst und
+Anwesenheits-Entität bleiben draußen.
+
+## 11. Wie die Daten aktuell bleiben
+
+ThermGenie fragt nichts im Takt ab. Es folgt den Zustandsänderungen von Raumfühler, Geräten, Fensterkontakt und den übrigen
+Entitäten und regelt zusätzlich in jedem *Regelzyklus* (Standard 5 Minuten). Ein Raumfühler, der länger als die
+*Fühler-Zeitgrenze* (Standard 120 Minuten) nichts meldet, gilt als ausgefallen. Geänderte Einstellungen gelten ohne Neustart;
+Gelerntes wird eine halbe Minute nach einer Änderung und beim Beenden von Home Assistant gespeichert.
+
+## 12. Beispiele und Anwendungsfälle
+
+**Ein Raum, mehrere Heizkörper:** Wohnzimmer und Küche als offener Bereich mit zwei Heizkörperthermostaten und einem Fühler an
+der Couch. ThermGenie regelt beide auf den Couch-Fühler, jeden mit eigenem Versatz.
+
+**Heizen und Klimaanlage:** ein Schlafzimmer mit Heizkörper und Klimaanlage. Im Winter heizt der Heizkörper, im Sommer kühlt die
+Klimaanlage, und die Nachtkaskade kühlt mit dem Ventilator, während du schläfst.
+
+**Sagen, wie es sich anfühlt:** Mit *Thermal Wellbeing* reicht ein Knopf im Dashboard oder ein Sprachbefehl:
+
+```yaml
+action: thermgenie.feel
+target:
+  entity_id: climate.wohnzimmer
+data:
+  feeling: cool  # cold, cool, good, warm oder hot
+```
+
+**Urlaub:** das Aufwärmen zum Wecker abschalten, solange du weg bist, zum Beispiel aus einem Kalender:
+
+```yaml
+action: thermgenie.set_routine
+target:
+  entity_id: climate.schlafzimmer
+data:
+  routine: wake
+  enabled: false
+```
+
+## 13. Bekannte Grenzen
+
+- Ein Thermostat pro Raum mit einem Raumfühler. Meldet der Fühler nichts, regeln die Geräte selbst.
+- Höchstens sechs Heizkörperthermostate und eine Klimaanlage pro Raum.
+- Die direkte Ventilsteuerung braucht Geräte, die die Ventilöffnung als Zahl-Entität anbieten (etwa ein Sonoff TRVZB über
+  Zigbee2MQTT). Geräte ohne, wie das HM-CC-RT-DN, werden über ihren Sollwert geregelt.
+- Sollwertänderungen unter 0,5 K werden nicht gesendet, um Batterien und Funk zu schonen.
+- Dringende und kritische Meldungen nutzen das Format der iOS-Companion-App, andere Empfänger senden sie als normale Meldung.
+- Wird ein Thermostat gelöscht, ist auch sein Gelerntes weg.
+
+## 14. Entfernen
+
+1. *Einstellungen → Geräte & Dienste → ThermGenie*, jedes Thermostat mit *⋮ → Löschen* entfernen. Entitäten, Gerät und
+   Gelerntes gehen mit. Die Heizkörperthermostate behalten ihren letzten Sollwert.
+2. Die ThermGenie-Karte aus den Dashboards nehmen.
+3. In HACS ThermGenie öffnen, *⋮ → Entfernen* wählen und Home Assistant neu starten.

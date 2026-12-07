@@ -252,10 +252,9 @@ Then I'd be happy about a ⭐ on [GitHub](https://github.com/kewe87/ThermGenie).
 
 ## License
 
-Copyright (c) 2026 kewe87. From version 0.8.9 on, ThermGenie is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). The source code is open.
+Copyright (c) 2026 kewe87. From version 0.8.16 on, ThermGenie is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). The source code is open.
 
-- **Allowed:** personal, hobby and non-profit use (clubs, schools and the like), plus modifying and sharing for those purposes. Keep the copyright notice "kewe87" and the license.
-- **Not allowed:** commercial use, e.g. by companies, installers or smart home service providers, as part of a product or a paid service, and **selling** ThermGenie or software derived from it.
-- For a commercial license, please ask in an [issue](https://github.com/kewe87/ThermGenie/issues).
+- **Allowed:** using, modifying and sharing, for personal and commercial purposes.
+- **Required:** anyone who shares ThermGenie or a modified version, or offers it as a service over a network, must publish the complete source code under the same license. Keep the copyright notice "kewe87" and the license.
 
-Versions up to and including 0.8.8 were released under the GNU General Public License v3.0 and stay under the GPL-3.0 for those versions.
+Versions up to and including 0.8.8 are under the GNU General Public License v3.0, versions 0.8.9 to 0.8.15 under the PolyForm Noncommercial License 1.0.0. The AGPL-3.0 is approved by the Open Source Initiative, which the HACS catalog requires.

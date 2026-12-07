@@ -7,8 +7,6 @@ from datetime import datetime, timedelta
 import logging
 from typing import Any, Callable
 
-import voluptuous as vol
-
 from homeassistant.components.climate import (
     ATTR_FAN_MODE,
     ATTR_HVAC_MODE,
@@ -25,7 +23,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfTemperature
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import config_validation as cv, entity_platform, entity_registry as er
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -119,7 +117,6 @@ from .const import (
     PRESET_FROST,
     REFERENCE_COMFORT,
     REFERENCE_HUMIDEX,
-    ROUTINE_NAMES,
 )
 from .learning import PhaseTracker
 from .lock import HeatLock
@@ -181,15 +178,13 @@ class Device:
         return self.opening.replace(OPENING_SUFFIX, CLOSING_SUFFIX) if self.opening else None
 
 
+# Push only: nothing is polled, and the actions decide for themselves when a device is written.
+PARALLEL_UPDATES = 0
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     """Create the thermostat of a config entry."""
     entry.runtime_data.add(async_add_entities, [ThermGenieClimate(entry)])
-    platform = entity_platform.async_get_current_platform()
-    platform.async_register_entity_service("reset_learning", None, "async_reset_learning")
-    platform.async_register_entity_service("set_routine", {vol.Required("routine"): vol.In(ROUTINE_NAMES), vol.Required("enabled"): bool}, "async_set_routine")
-    platform.async_register_entity_service("feel", {vol.Required("feeling"): vol.In(FEELINGS)}, "async_feel_service")
-    platform.async_register_entity_service("set_wellbeing", {vol.Required("enabled"): bool}, "async_set_wellbeing")
-    platform.async_register_entity_service("explain_feeling", {vol.Required("reason"): vol.In((*REASONS, "normal")), vol.Optional("note"): cv.string}, "async_explain_feeling")
 
 
 def _as_float(state: Any) -> float | None:
@@ -254,7 +249,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         self._aired: tuple[datetime, float, float] | None = None  # closed at, room then, target then
         self._outdoor_blocked = False
         self._outdoor_since: tuple[bool, datetime] | None = None
-        self._sensor_stale = False
+        self._stale = False
         self._sensor_awaited = False  # just started and the room sensor has not reported yet
         self._known: dict[str, tuple[datetime, float]] = {}  # the last reference per role, bridges a short gap
         self._started = dt_util.utcnow()
@@ -345,6 +340,20 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
     @property
     def sensor_stale(self) -> bool:
         return self._sensor_stale
+
+    @property
+    def _sensor_stale(self) -> bool:
+        return self._stale
+
+    @_sensor_stale.setter
+    def _sensor_stale(self, stale: bool) -> None:
+        """Log once when the room sensor goes silent and once when it is back, not every round."""
+        if stale != self._stale:
+            if stale:
+                _LOGGER.warning("%s: room sensor %s went silent, the devices regulate on their own", self.entity_id, self.conf[CONF_SENSOR])
+            else:
+                _LOGGER.info("%s: room sensor %s is back", self.entity_id, self.conf[CONF_SENSOR])
+        self._stale = stale
 
     @property
     def blocked_by(self) -> str | None:

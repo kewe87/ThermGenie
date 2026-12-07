@@ -245,6 +245,24 @@ async def test_humidity_of_another_device_says_nothing_about_the_room_sensor(has
     assert hass.states.get(ENTITY).attributes["sensor_stale"] is True
 
 
+
+async def test_silent_sensor_is_logged_once_and_its_return_too(hass, radio, freezer, caplog):
+    devices(hass)
+    await setup(hass)
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    for _ in range(3):
+        freezer.tick(timedelta(minutes=130))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert hass.states.get(ENTITY).attributes["sensor_stale"] is True
+    assert caplog.text.count("went silent") == 1
+    hass.states.async_set(SENSOR, "20.5")
+    freezer.tick(timedelta(minutes=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY).attributes["sensor_stale"] is False
+    assert caplog.text.count("is back") == 1
+
 async def test_silent_humidity_is_not_used_any_more(hass, radio, freezer):
     devices(hass)
     hass.states.async_set(HUMIDITY, "50")

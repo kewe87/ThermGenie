@@ -12,6 +12,10 @@ from .entity import SettingEntity
 from .settings import HEATER_KD, HEATER_OFFSET, NUMBERS, ORDERED, Setting
 
 
+# Push only: nothing is polled, and the actions decide for themselves when a device is written.
+PARALLEL_UPDATES = 0
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     conf = {**DEFAULTS, **entry.data, **entry.options}
     entities: list[NumberEntity] = [SettingNumber(entry, setting) for setting in NUMBERS if setting.applies(conf)]

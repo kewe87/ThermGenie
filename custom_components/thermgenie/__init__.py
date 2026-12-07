@@ -24,6 +24,7 @@ from .airing import AiringLearner
 from .const import CONF_HEATERS, CONF_LOCK_VALVE, CONF_VALVES, DOMAIN
 from .learning import Learner
 from .optimizer import Optimizer
+from .services import async_setup_services
 from .feel import FeelLearner
 from .valve_control import RoomModel
 
@@ -80,7 +81,8 @@ HELPERS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.NUMBER, Platform.SE
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Serve the card and its popup to every dashboard."""
+    """Register the actions and serve the card and its popup to every dashboard."""
+    async_setup_services(hass)
     if "frontend" in hass.config.components:
         integration = await async_get_integration(hass, DOMAIN)
         await hass.http.async_register_static_paths([StaticPathConfig(CARD_URL, str(CARD_FILE), False)])

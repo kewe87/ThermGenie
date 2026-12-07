@@ -10,6 +10,10 @@ from .const import CONF_LOCK, CONF_VALVES
 from .entity import ThermostatEntity
 
 
+# Push only: nothing is polled, and the actions decide for themselves when a device is written.
+PARALLEL_UPDATES = 0
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     entities: list[BinarySensorEntity] = [Fault(entry, "fault"), SensorStale(entry, "sensor_stale")]
     if {**entry.data, **entry.options}.get(CONF_LOCK):

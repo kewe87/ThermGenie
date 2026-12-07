@@ -162,7 +162,7 @@ class _Steps:
         return selector.SelectSelector(selector.SelectSelectorConfig(options=names, custom_value=True, mode=selector.SelectSelectorMode.DROPDOWN))
 
     async def _after(self, step: str) -> ConfigFlowResult:
-        raise NotImplementedError
+        raise NotImplementedError  # pragma: no cover - every flow brings its own
 
     def _devices_schema(self, with_name: bool) -> vol.Schema:
         fields: dict[Any, Any] = {}

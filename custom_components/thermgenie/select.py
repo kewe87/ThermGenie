@@ -10,6 +10,10 @@ from .entity import SettingEntity
 from .settings import SELECTS
 
 
+# Push only: nothing is polled, and the actions decide for themselves when a device is written.
+PARALLEL_UPDATES = 0
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     conf = {**DEFAULTS, **entry.data, **entry.options}
     entry.runtime_data.add(async_add_entities, [SettingSelect(entry, setting) for setting in SELECTS if setting.applies(conf)])

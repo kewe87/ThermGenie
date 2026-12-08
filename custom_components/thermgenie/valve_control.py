@@ -42,7 +42,9 @@ READY_RMSE = 0.8  # K/h
 KEEP_RMSE = 1.0  # K/h
 HEATING_HEAT = 0.3  # heat of a sample with the radiators clearly warm, at the full range of the valve
 COOLING_HEAT = 0.05  # and clearly cold
-BOUNDS = ((0.02, 30.0), (0.0, 2.0), (-3.0, 3.0))
+# Every room loses some heat to the outside. Held at zero, the model planned a frosty night like a
+# mild one: from mild weeks alone the loss to the outside and a steady loss cannot be told apart.
+BOUNDS = ((0.02, 30.0), (0.01, 2.0), (-3.0, 3.0))
 START = (1.0, 0.1, 0.0)  # a, b and c before anything was learned
 RAW_MAX = 1e6  # an estimate beyond this is broken
 
@@ -62,6 +64,7 @@ TRIM_MAX = 40.0
 # there: a target raised by 2 K wound it up by 7.5 in one evening (living room, 3 Dec), and 80 % of
 # what it moved in a week came from such ways up and down, not from the room being off the model.
 TRIM_BAND = 0.5  # K
+RUSH_BAND = 0.2  # K below the target where heating up for the alarm hands over to the plan, plus the afterglow
 # Another radiator delay takes over only when it predicts clearly better. The four lie within a few
 # percent of each other, and the plain best one changed 26 to 52 times a week per room. Every change
 # swaps the heat the radiator is thought to hold and the room it is planned with, and the plan jumps.
@@ -523,8 +526,12 @@ class ValvePlanner:
         tau = best.tau_min if best.mse is not None else 45.0
         return _clamp(LEAD_OF_DELAY * tau / 60.0, LEAD_MIN_H, LEAD_MAX_H)
 
-    def plan(self, now: float, room: float, target: float, outdoor: float, flow: float | None, largest: float = 100.0) -> float:
-        """Return the wanted opening in percent, before rounding. The model plans within the largest opening."""
+    def plan(self, now: float, room: float, target: float, outdoor: float, flow: float | None, largest: float = 100.0, rush: bool = False) -> float:
+        """Return the wanted opening in percent, before rounding. The model plans within the largest opening.
+
+        rush: the room heats up for the alarm. It opens wide until the afterglow carries it the rest
+        of the way: the plan held back from 35 % with the room still a kelvin short and the morning cold.
+        """
         hours = 0.0 if self.last_time is None else min((now - self.last_time) / 3600.0, 0.5)
         self.last_time = now
         error = target - room
@@ -533,7 +540,12 @@ class ValvePlanner:
         # closes it, must not start the wait again: a cold room stayed cold for hours that way.
         settled = self._opened_at is not None and now - self._opened_at > min(2 * self.model.best.tau_min * 60.0, TRIM_FAST_WAIT_MAX)
         starved = settled and error > TRIM_FAST_ERROR and slope < TRIM_FAST_SLOPE
-        if not (self.model.ready or (self.mode == "model" and self.model.fits(KEEP_RMSE))):
+        planning = self.model.ready or (self.mode == "model" and self.model.fits(KEEP_RMSE))
+        if rush and error > RUSH_BAND + max(slope, 0.0) * self.model.best.tau_min / 60.0:
+            # Neither the correction nor the PI sum learn from this, it is not what the room needs to hold
+            self.forecast = None
+            return 100.0  # the caller keeps it within the largest opening
+        if not planning:
             self.mode = "pi"
             need = _clamp(1.5 * (target - outdoor), 5.0, 60.0)
             if self.pi_integral is None:

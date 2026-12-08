@@ -497,3 +497,17 @@ def test_too_warm_the_correction_does_not_hold_the_valve_open():
         assert planner.plan(t + step * 300, 20.5, 18.0, 3.0, 58.0) == 0.0
     assert planner.trim == 10.0  # kept for the time the room is back at the target
     assert planner.plan(t + 13 * 300, 18.0, 18.0, 3.0, 58.0) >= 10.0
+
+
+def test_heating_up_for_the_alarm_opens_wide_until_the_afterglow_carries_it():
+    planner = ValvePlanner(_NotReady())
+    assert planner.plan(0.0, 21.9, 22.5, 10.0, 60.0, 40.0, rush=True) == 100.0
+    calm = ValvePlanner(_NotReady())
+    assert calm.plan(0.0, 21.9, 22.5, 10.0, 60.0, 40.0) < 60.0
+    # Close to the target the plan takes over again
+    near = ValvePlanner(_NotReady())
+    assert near.plan(0.0, 22.4, 22.5, 10.0, 60.0, 40.0, rush=True) < 60.0
+
+
+def test_the_model_always_keeps_some_loss_to_the_outside():
+    assert BOUNDS[1][0] > 0.0

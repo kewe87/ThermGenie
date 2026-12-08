@@ -70,6 +70,8 @@ def _clock(value: str) -> tuple[int, int]:
     return int(hour), int(minute)
 
 
+WARMUP_WATCH = timedelta(minutes=30)  # after the alarm, a room that is not warm yet still shows how fast it rises
+WARMUP_WATCH_FIXED = timedelta(hours=2)  # after the fixed time, which has no alarm to end the watch
 FIXED_GRACE = timedelta(minutes=30)  # the fixed time of today still counts this long after, so the routine can act on it
 
 class Routines:
@@ -82,6 +84,7 @@ class Routines:
         self._guard_since: datetime | None = None
         self._dry_since: datetime | None = None
         self._last_cycle: datetime | None = None
+        self._woken_for: datetime | None = None  # the alarm the room was already heated up for
         self._boost_timer: CALLBACK_TYPE | None = None
         self._boost_until: datetime | None = None
         self._coming = False
@@ -122,11 +125,13 @@ class Routines:
         if self.conf.get(CONF_WAKE) or self.conf[CONF_WAKE_FALLBACK_ON]:
             alarm = self._alarm(now)
             moment = self._wake_moment(now)
-            ahead_of_alarm = alarm is not None and moment == alarm - timedelta(minutes=self.conf[CONF_WAKE_LEAD])
+            lead = self.wake_lead()
+            ahead_of_alarm = alarm is not None and moment == alarm - timedelta(minutes=lead)
             if moment is not None and not ahead_of_alarm and moment <= now:
                 moment += timedelta(days=1)  # the fixed time of today is done
             status["wake_at"] = moment.isoformat() if moment else None
             status["wake_alarm"] = alarm is not None
+            status["wake_lead"] = round(lead)
         if self.conf.get(CONF_AIR_FAN):
             status["air"] = self.air_running
         if self.conf.get(CONF_APPROACH_DIRECTION) and self.conf.get(CONF_APPROACH_DISTANCE):
@@ -324,7 +329,7 @@ class Routines:
     def _wake_moment(self, now: datetime) -> datetime | None:
         """Return when to heat up: ahead of a future alarm, else at the fixed time if that is wanted."""
         alarm = self._alarm(now)
-        before_alarm = alarm - timedelta(minutes=self.conf[CONF_WAKE_LEAD]) if alarm is not None else None
+        before_alarm = alarm - timedelta(minutes=self.wake_lead()) if alarm is not None else None
         if not self.conf[CONF_WAKE_FALLBACK_ON]:
             return before_alarm
         hour, minute = self._fixed_clock()
@@ -343,13 +348,41 @@ class Routines:
             return before_alarm
         return moment
 
+    def wake_lead(self) -> float:
+        """Return the minutes to heat up ahead of the alarm.
+
+        The setting is the least. A cold room on a cold morning needs longer: how fast it rose on
+        earlier mornings, at a similar outdoor temperature, tells how much longer.
+        """
+        lead = float(self.conf[CONF_WAKE_LEAD])
+        room = self.climate.real_temperature()
+        if room is None:
+            return lead
+        learned = self.climate.runtime.warmup.minutes(room, float(self.conf["heat_comfort"]), self.climate.outdoor_or_default())
+        return lead if learned is None else max(lead, round(learned / 5.0) * 5.0)
+
     async def _async_wake_up(self, now: datetime) -> None:
         """Heat up before the alarm, without a future alarm at the fixed time if that is wanted."""
         if "wake" in self.off or self.climate.profile != "heat" or self._last_cycle is None:
             return
         moment = self._wake_moment(now)
-        if moment is not None and self._last_cycle < moment <= now and self.climate.active_preset != "comfort":
+        if moment is None:
+            return
+        alarm = self._alarm(now)
+        if alarm is not None and moment == alarm - timedelta(minutes=self.wake_lead()):
+            # The start moves with the room and the weather, it may jump back past the last round:
+            # once per alarm instead of only between two rounds
+            if moment > now or self._woken_for == alarm:
+                return
+            self._woken_for = alarm
+            until = alarm + WARMUP_WATCH
+        else:
+            if not self._last_cycle < moment <= now:
+                return
+            until = moment + WARMUP_WATCH_FIXED
+        if self.climate.active_preset != "comfort":
             await self.climate.async_set_preset_mode("comfort")
+        self.climate.start_warmup(now, until)
 
     # Moving the air
 

@@ -1050,6 +1050,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         await self._async_step("learning from phases", self._track_phase)
         await self._async_step("room model", self._track_valves)
         await self._async_step("airing", self._track_airing)
+        await self._async_step("warming up for the alarm", self._track_warmup)
         await self._async_step("feeling", self._async_ask_feeling)
         if self._broken != broken:
             self.async_write_ha_state()  # the fault shows, or is gone, with this round
@@ -1132,6 +1133,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         self.runtime.model.reset()
         self.runtime.feel.reset()
         self.runtime.airing.reset()
+        self.runtime.warmup.reset()
         self._planner.reset()
         self._tune_devices()
         self._save_learned()
@@ -1600,7 +1602,8 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         elif regulated and room is not None:
             kept = planner.learned()
             largest = float(self.conf.get(CONF_VALVE_MAX) or 100.0)
-            wanted = planner.plan(now.timestamp(), room, self._control_target(now), self._outdoor_or_default(), self._flow(), largest)
+            rush = self.runtime.warmup.active and self.active_preset == "comfort"
+            wanted = planner.plan(now.timestamp(), room, self._control_target(now), self._outdoor_or_default(), self._flow(), largest, rush)
             if planner.mode == "pi":
                 wanted *= largest / 100.0  # a strong radiator: the simple regulator works within the smaller range
             planner.command(now.timestamp(), min(wanted, largest))
@@ -1620,6 +1623,24 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         """Return whether the device and its valve opening answer, so a command can reach the valve."""
         opening = self.hass.states.get(device.opening) if device.opening else None
         return self._device_state(device) is not None and opening is not None and opening.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+
+    def outdoor_or_default(self) -> float:
+        return self._outdoor_or_default()
+
+    def start_warmup(self, now: datetime, until: datetime) -> None:
+        """The room heats up for the alarm: the valves open wide and the rise is watched."""
+        self.runtime.warmup.start(now.timestamp(), self.real_temperature(), self._outdoor_or_default(), until.timestamp())
+        self._save_learned()
+
+    def _track_warmup(self) -> None:
+        warmup = self.runtime.warmup
+        if not warmup.active:
+            return
+        if self._window_open or self._mode != HVACMode.HEAT or self.active_preset != "comfort":
+            warmup.cancel()  # aired, switched off or another wish: no clean measurement
+            self._save_learned()
+        elif warmup.observe(dt_util.utcnow().timestamp(), self.real_temperature(), self.active_target):
+            self._save_learned()
 
     def _outdoor_or_default(self) -> float:
         outdoor = self._outdoor()

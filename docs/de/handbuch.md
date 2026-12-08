@@ -362,8 +362,13 @@ Ein von Hand gesetzter Sollwert gilt, bis Schlaf oder Anwesenheit wirklich wechs
 | --- | --- |
 | **Zweck** | Warm, wenn der Wecker klingelt |
 | **Benötigt** | *Wecker* (`input_datetime`) oder *Ohne Wecker trotzdem aufheizen* |
-| **Auslöser** | Weckzeit minus *Vorheizen vor dem Wecker* (Standard 45 Minuten) |
-| **Verhalten** | Wechsel auf Komfort, sofern nicht bereits aktiv |
+| **Auslöser** | Weckzeit minus *Vorheizen vor dem Wecker* (Standard 45 Minuten), bei Bedarf früher (siehe unten) |
+| **Verhalten** | Wechsel auf Komfort, sofern nicht bereits aktiv; mit Ventilsteuerung öffnen die Ventile weit |
+
+ThermGenie lernt an jedem Morgen, wie schnell der Raum beim Aufheizen wärmer wird, zusammen mit der Außentemperatur.
+Braucht ein kalter Raum an einem kalten Morgen länger als *Vorheizen vor dem Wecker*, beginnt das Aufheizen entsprechend
+früher, höchstens drei Stunden vor dem Wecker. Die Einstellung ist also die kürzeste Vorlaufzeit. Mit Ventilsteuerung
+bleiben die Ventile beim Aufheizen weit offen, bis die Restwärme des Heizkörpers den Raum das letzte Stück trägt.
 
 An Morgen ohne Wecker gilt die feste Zeit *Vorheizen ohne Wecker um* (Standard 07:15), wenn Sie dies wünschen. Es zählt,
 was zuerst kommt: Ein Wecker, der erst in ein paar Tagen klingelt, etwa der für Montag, der schon am Freitag gestellt

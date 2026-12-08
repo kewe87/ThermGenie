@@ -844,3 +844,49 @@ async def test_after_a_long_break_an_old_wake_up_moment_is_left_alone(hass, radi
     await hass.async_block_till_done()
     await tick(hass, freezer, 2)
     assert hass.states.get(ENTITY).attributes["preset_mode"] == "eco"
+
+
+async def test_a_cold_room_heats_up_earlier_for_the_alarm(hass, radio, freezer):
+    devices(hass)
+    hass.states.async_set(SENSOR, "18.5")
+    freezer.move_to(NOW)
+    wake = NOW + timedelta(minutes=120)
+    hass.states.async_set("input_datetime.wecker", "x", {"timestamp": wake.timestamp()})
+    entry = await setup(hass, wake_entity="input_datetime.wecker", period_min=2)
+    await service(hass, "set_hvac_mode", hvac_mode="heat")
+    await service(hass, "set_preset_mode", preset_mode="eco")
+    await tick(hass, freezer)
+    assert hass.states.get(ENTITY).attributes["preset_mode"] == "eco"  # 45 minutes ahead by the setting
+    # Earlier mornings rose by one kelvin an hour: 2.5 K need far more than 45 minutes
+    entry.runtime_data.warmup.points = [(5.0, 1.0)]
+    await tick(hass, freezer)
+    attributes = hass.states.get(ENTITY).attributes
+    assert attributes["preset_mode"] == "comfort"
+    assert attributes["routines"]["wake_lead"] == 165
+    assert entry.runtime_data.warmup.active
+    # Set back by hand, the same alarm does not heat up again
+    await service(hass, "set_preset_mode", preset_mode="eco")
+    await tick(hass, freezer)
+    assert hass.states.get(ENTITY).attributes["preset_mode"] == "eco"
+    assert not entry.runtime_data.warmup.active
+
+
+async def test_the_rise_for_the_alarm_is_learned(hass, radio, freezer):
+    devices(hass)
+    hass.states.async_set(SENSOR, "20.0")
+    freezer.move_to(NOW)
+    wake = NOW + timedelta(minutes=40)
+    hass.states.async_set("input_datetime.wecker", "x", {"timestamp": wake.timestamp()})
+    entry = await setup(hass, wake_entity="input_datetime.wecker", period_min=2)
+    await service(hass, "set_hvac_mode", hvac_mode="heat")
+    await service(hass, "set_preset_mode", preset_mode="eco")
+    await tick(hass, freezer)
+    await tick(hass, freezer)
+    assert entry.runtime_data.warmup.active
+    hass.states.async_set(SENSOR, "20.5")
+    await tick(hass, freezer, 30)
+    assert entry.runtime_data.warmup.points == []
+    hass.states.async_set(SENSOR, "20.95")  # comfort is 21: as good as there
+    await tick(hass, freezer, 2)
+    assert len(entry.runtime_data.warmup.points) == 1
+    assert entry.runtime_data.warmup.points[0][0] == 5.0

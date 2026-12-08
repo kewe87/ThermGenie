@@ -360,8 +360,13 @@ hand holds until sleep or presence really change, and it also survives a restart
 | --- | --- |
 | **Purpose** | Warm when the alarm rings |
 | **Needs** | *Alarm* (`input_datetime`) or *Heat up without an alarm too* |
-| **Trigger** | Alarm time minus *Heat up before the alarm* (default 45 minutes) |
-| **Behavior** | Changes to Comfort, unless already active |
+| **Trigger** | Alarm time minus *Heat up before the alarm* (default 45 minutes), earlier when needed (see below) |
+| **Behavior** | Changes to Comfort, unless already active; with valve control the valves open wide |
+
+Every morning ThermGenie learns how fast the room warms up, together with the outdoor temperature. When a cold room on a
+cold morning needs longer than *Heat up before the alarm*, heating starts that much earlier, at most three hours before the
+alarm. The setting is the shortest lead. With valve control, the valves stay wide open while heating up until the
+radiator's afterglow carries the room the last bit.
 
 On mornings without an alarm, the fixed time *Heat up without an alarm at* (default 07:15) applies, if you want that.
 Whatever comes first counts: an alarm that rings only in a few days, such as Monday's set already on Friday, leaves the

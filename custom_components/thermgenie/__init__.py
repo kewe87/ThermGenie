@@ -26,6 +26,7 @@ from .optimizer import Optimizer
 from .services import async_setup_services
 from .feel import FeelLearner
 from .valve_control import RoomModel
+from .warmup import WarmupLearner
 
 if TYPE_CHECKING:
     from .climate import ThermGenieClimate
@@ -52,10 +53,11 @@ class Runtime:
     model: RoomModel = field(default_factory=RoomModel)  # what the valve control learned about the room
     feel: FeelLearner = field(default_factory=FeelLearner)  # what feels right, for Thermal Wellbeing
     airing: AiringLearner = field(default_factory=AiringLearner)  # how fast to warm up after airing
+    warmup: WarmupLearner = field(default_factory=WarmupLearner)  # how fast the room warms up for the alarm
 
     def stored(self) -> dict[str, Any]:
         """Return what is kept across restarts."""
-        return {**self.learner.as_dict(), "optimizer": self.optimizer.as_dict(), "valve_model": self.model.as_dict(), "feel": self.feel.as_dict(), "airing": self.airing.as_dict()}
+        return {**self.learner.as_dict(), "optimizer": self.optimizer.as_dict(), "valve_model": self.model.as_dict(), "feel": self.feel.as_dict(), "airing": self.airing.as_dict(), "warmup": self.warmup.as_dict()}
 
     def updated(self) -> None:
         """Tell the helper entities that something changed."""
@@ -142,6 +144,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ThermGenieConfigEntry) -
         model=restored(RoomModel, stored.get("valve_model")),
         feel=restored(FeelLearner, stored.get("feel")),
         airing=restored(AiringLearner, stored.get("airing")),
+        warmup=restored(WarmupLearner, stored.get("warmup")),
     )
     await hass.config_entries.async_forward_entry_setups(entry, [Platform.CLIMATE])
     await hass.config_entries.async_forward_entry_setups(entry, HELPERS)

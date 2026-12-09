@@ -62,3 +62,15 @@ async def test_unavailable_device_names_it_and_unloading_clears(hass, radio, fre
     assert issue.translation_placeholders["devices"]
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert issues.async_get_issue(DOMAIN, f"{entry.entry_id}_device") is None
+
+
+def test_the_history_keeps_out_diagnostics_and_doubled_values():
+    # Each room wrote about 12 MB of attributes a week into the recorder: what changes with every
+    # sensor report, the valve diagnostics and values with a sensor of their own stay out
+    from custom_components.thermgenie.climate import ThermGenieClimate
+
+    left_out = ThermGenieClimate._unrecorded_attributes
+    for name in ("valve_control", "sensor_reported", "feel", "devices", "humidex", "dew_point", "comfort_temperature", "tendency"):
+        assert name in left_out
+    for name in ("profile", "regulated_target_temperature", "recovering", "heat_lock", "wellbeing"):
+        assert name not in left_out  # how the room went stays in the history

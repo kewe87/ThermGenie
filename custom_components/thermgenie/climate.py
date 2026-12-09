@@ -215,7 +215,17 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
     _attr_name = None
     _attr_translation_key = "thermgenie"
     # Only the card needs these, the history stays small without them
-    _unrecorded_attributes = frozenset({"devices", "profiles", "presets", "routines", "routines_off", "learned_factors", "lock_frost_off", "feel", "aired"})
+    # The history keeps what tells how the room went; diagnostics, values that have their own sensor and
+    # what changes with every sensor report stay out. Each room wrote about 12 MB of attributes a week
+    # into the database before (living room and bath, Dec 2026), most of it valve_control and the
+    # time of the last sensor report, which made every update a new attribute row.
+    _unrecorded_attributes = frozenset(
+        {
+            "devices", "profiles", "presets", "routines", "routines_off", "learned_factors", "lock_frost_off", "feel", "aired",
+            "valve_control", "sensor_reported", "airing_rise", "guard_last_start", "reference", "faults", "blocked_by",
+            "sensor_stale", "room_temperature", "humidex", "comfort_temperature", "dew_point", "tendency",
+        }
+    )
     # The native names count from Home Assistant 2026.11 on, the old ones for older versions
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_temperature_unit = UnitOfTemperature.CELSIUS

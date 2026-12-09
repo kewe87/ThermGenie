@@ -277,10 +277,22 @@ closes when the room gets clearly too warm. Should Home Assistant go silent, it 
 without new values it goes on with its own sensor. If only the room sensor fails, ThermGenie switches the thermostat to
 its own sensor at once and back again when the room sensor returns. The rare values cost hardly any battery.
 
-The model reckons with four possible delays of the radiators side by side and uses the one that describes the room
-best. It only changes to another when that one fits clearly better, so the plan does not jump between delays that are
-almost equally good. A small running correction makes up for what the model does not know. It only learns near the
-target (within 0.5 K): a jump of the target, in the morning for example, must not wind it up.
+The model reckons with five possible delays of the radiators (10 to 110 minutes) and several valve curves side by
+side and uses the combination that describes the room best. A radiator valve is no straight line: below some opening
+hardly anything flows, and well before fully open the radiator gets all it can. A steep curve is only taken when it
+describes the room clearly better than the straight one; when both fit equally well, the straighter one wins. It only
+changes to another combination when that one fits clearly better, so the plan does not jump between almost equally good
+ones. How much heat a radiator gives also depends on the flow: with a hot flow the same opening gives much more than
+with a cool one.
+
+With a steep curve the model also plans a short strong burst that is taken back later: a big radiator in a small room
+needs a lot for a short time to warm up and little afterwards. As the plan is made again every few minutes, it takes the
+burst back in time, before the afterglow carries the room beyond the target.
+
+A small running correction makes up for what the model does not know. It only learns near the target (within 0.5 K): a
+jump of the target, in the morning for example, must not wind it up. It is measured in heat, not in valve percent: when
+the flow rises it opens accordingly less, when it falls more. The fast correction for a cold room that does not warm
+does not act while the radiator is still warming up and the heat already on its way brings the room to the target.
 
 **Values of the sensor:** `control` tells who regulates (`pi` learning regulator, `model` the model, `closed` closed,
 `device` the thermostat itself). `heating_power`, `heat_loss` and `delay_min` describe the room, `fit_k_per_h` how well

@@ -278,10 +278,23 @@ schließt es dann selbst, und nach zwei Stunden ohne neue Werte regelt es mit se
 der Raumfühler aus, stellt ThermGenie das Thermostat sofort auf seinen eigenen Fühler um und nach der Rückkehr wieder
 zurück. Die seltenen Werte kosten kaum Batterie.
 
-Das Modell rechnet mit vier möglichen Trägheiten der Heizkörper nebeneinander und nutzt die, die den Raum am besten
-beschreibt. Gewechselt wird erst, wenn eine andere deutlich besser passt, damit die Planung nicht zwischen fast
-gleich guten hin und her springt. Eine kleine laufende Korrektur gleicht aus, was das Modell nicht weiß. Sie lernt
-nur in der Nähe des Ziels (innerhalb von 0,5 K): Ein Sprung des Ziels, etwa morgens, soll sie nicht aufziehen.
+Das Modell rechnet mit fünf möglichen Trägheiten der Heizkörper (10 bis 110 Minuten) und mehreren Ventilkennlinien
+nebeneinander und nutzt die Kombination, die den Raum am besten beschreibt. Ein Heizkörperventil ist keine gerade
+Linie: Unterhalb einer gewissen Öffnung fließt fast nichts, und lange vor ganz offen bekommt der Heizkörper schon alles.
+Eine steile Kennlinie wird nur genommen, wenn sie den Raum klar besser beschreibt als die gerade; passen beide gleich
+gut, gewinnt die geradere. Gewechselt wird erst, wenn eine andere Kombination deutlich besser passt, damit die Planung
+nicht zwischen fast gleich guten hin und her springt. Wie viel Wärme ein Heizkörper abgibt, hängt außerdem vom Vorlauf
+ab: Bei heißem Vorlauf gibt dieselbe Öffnung deutlich mehr als bei kühlem.
+
+Bei einer steilen Kennlinie plant das Modell auch einen kurzen kräftigen Stoß, der später wieder zurückgenommen wird:
+Ein großer Heizkörper in einem kleinen Raum braucht zum Aufheizen kurz viel und danach wenig. Da alle paar Minuten neu
+geplant wird, nimmt es den Stoß rechtzeitig zurück, bevor die Nachwärme den Raum über das Ziel trägt.
+
+Eine kleine laufende Korrektur gleicht aus, was das Modell nicht weiß. Sie lernt nur in der Nähe des Ziels (innerhalb
+von 0,5 K): Ein Sprung des Ziels, etwa morgens, soll sie nicht aufziehen. Sie wird in Wärme gemessen, nicht in
+Ventilprozent: Steigt der Vorlauf, öffnet sie entsprechend weniger, fällt er, mehr. Die schnelle Korrektur für einen
+kalten Raum, der nicht wärmer wird, greift nicht, solange der Heizkörper noch aufheizt und die schon anrollende Wärme
+den Raum ans Ziel bringt.
 
 **Werte im Sensor:** `control` zeigt, wer regelt (`pi` Anlernregler, `model` Modell, `closed` geschlossen,
 `device` Thermostat selbst). `heating_power`, `heat_loss` und `delay_min` beschreiben den Raum, `fit_k_per_h` wie genau

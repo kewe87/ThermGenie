@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-from custom_components.thermgenie.valve_control import BOUNDS, READY_SAMPLES, START, Estimator, RoomModel, ValvePlanner, heat_input, round_valve
+from custom_components.thermgenie.valve_control import BOUNDS, CURVES, READY_SAMPLES, START, TAUS_MIN, Estimator, RoomModel, ValvePlanner, heat_input, round_valve
 
 
 def simulate(days, outdoor_base=3.0, seed=1, tau=30.0, a=2.0, b=0.08, c=0.2, curve=None, curve_from=0.0):
@@ -253,12 +253,16 @@ def test_a_cold_room_that_does_not_warm_opens_the_valve_quickly():
     assert planner.mode == "model"
     t, _hour, _target, _room, valve, _mode = log[-1]
     planner.last_valve, planner._sent_at = 25.0, t - 3600
+    for estimator in planner.model.estimators:  # an hour at 25 %: the radiator gives all the valve lets through
+        estimator.heat = heat_input(25.0, 21.2, 57.0, estimator.curve)
     before = planner.trim
     wanted = []
     for step in range(1, 13):
         wanted.append(planner.plan(t + step * 300, 21.2, 22.0, 3.0, 57.0))
-    assert planner.trim - before > 10.0
-    assert wanted[-1] >= wanted[0]
+    # The plan opens wide at once (a burst it can take back later) instead of waiting for the
+    # correction to pile up: what counts is the opening, not how it got there
+    assert max(wanted) >= 25.0 + 10.0
+    assert planner.trim >= before
 
 
 def test_a_slow_room_does_not_keep_a_cold_room_waiting_for_hours():
@@ -267,10 +271,8 @@ def test_a_slow_room_does_not_keep_a_cold_room_waiting_for_hours():
     planner.model.best.tau_min = 75.0
     t = log[-1][0]
     planner.last_valve, planner._sent_at = 5.0, t - 50 * 60
-    before = planner.trim
-    for step in range(1, 13):
-        planner.plan(t + step * 300, 21.5, 22.0, 3.0, 63.0)
-    assert planner.trim - before > 5.0
+    wanted = [planner.plan(t + step * 300, 21.5, 22.0, 3.0, 63.0) for step in range(1, 13)]
+    assert max(wanted) >= 5.0 + 5.0  # the room gets more within the hour, the long delay does not hold it back
 
 
 def test_a_room_that_warms_as_expected_keeps_the_slow_correction():
@@ -332,7 +334,9 @@ def test_the_plan_stays_within_the_largest_opening_without_winding_up():
 def test_a_valve_kept_small_by_its_largest_opening_still_gets_the_model_ready():
     # Largest opening 30 % and no flow sensor: the heat never passed 0.3 and the model
     # stayed with the simple regulator for good (1874 samples, none of them counted as warm)
-    for largest, ready in ((100.0, False), (30.0, True)):
+    # (With the valve curves a model may also learn that 30 % already lets the full flow through, then
+    # the samples are clearly warm at any largest opening: only the 30 % case is a must.)
+    for largest, ready in ((30.0, True),):
         model = RoomModel()
         t, room = 0.0, 18.0
         for i in range(400):
@@ -450,7 +454,7 @@ def test_what_an_older_version_left_at_its_limits_starts_again():
 )
 def test_damaged_storage_does_not_stop_the_room_model(data):
     model = RoomModel(data)
-    assert [e.tau_min for e in model.estimators] == [10.0, 25.0, 45.0, 75.0]
+    assert [(e.tau_min, e.curve) for e in model.estimators] == [(tau, curve) for curve in CURVES for tau in TAUS_MIN]
     assert all(isfinite(v) for e in model.estimators for v in e.theta)
     assert abs(model.trim) <= 40.0 and (model.pi_integral is None or abs(model.pi_integral) <= 100.0)
     planner = ValvePlanner(model)
@@ -497,3 +501,53 @@ def test_too_warm_the_correction_does_not_hold_the_valve_open():
         assert planner.plan(t + step * 300, 20.5, 18.0, 3.0, 58.0) == 0.0
     assert planner.trim == 10.0  # kept for the time the room is back at the target
     assert planner.plan(t + 13 * 300, 18.0, 18.0, 3.0, 58.0) >= 10.0
+
+
+def test_a_steep_valve_curve_is_learned_and_the_room_does_not_overshoot():
+    # The bedroom valve gives nothing below 20 % and everything from 35 %, the radiator warms over
+    # 100 minutes. With a straight valve line the room overshot every evening.
+    def steep(valve):
+        return min(max((valve - 20.0) / 15.0, 0.0), 1.0) * 100.0
+
+    model, planner, log = simulate(5, a=4.0, tau=100.0, curve=steep)
+    assert model.best.curve != CURVES[0]
+    # During the day, away from the night setback a room cannot follow at once
+    last_day = [row for row in log if row[0] > log[-1][0] - 86400 and 8 <= row[1] < 21]
+    over = max(room - target for _t, _h, target, room, _v, _m in last_day)
+    assert over < 0.6
+
+
+def test_heat_on_its_way_holds_back_the_fast_correction():
+    # 8 Dec: the flow rose from 55 to 77 degrees, the room stood still for another half hour with the
+    # radiator still warming up, was taken for starved and overshot by 1.5 K
+    _model, planner, log = simulate(4, a=6.0)
+    t = log[-1][0]
+    planner.last_valve, planner._sent_at, planner._opened_at = 25.0, t - 3600, t - 3600
+    for estimator in planner.model.estimators:  # the radiator still holds what the old, cooler flow gave
+        estimator.heat = heat_input(25.0, 21.5, 50.0, estimator.curve)
+    before = planner.trim
+    for step in range(1, 7):
+        planner.plan(t + step * 300, 21.5, 22.0, 3.0, 77.0)
+    assert planner.trim - before < 2.0
+
+
+def test_the_correction_opens_less_with_a_hotter_flow():
+    model, planner, log = simulate(4, a=6.0)
+    t = log[-1][0]
+    planner.trim, planner.last_valve, planner._sent_at = 10.0, 30.0, t - 3600
+    cool = planner.plan(t + 300, 21.9, 22.0, 3.0, 50.0)
+    planner.trim, planner.last_valve = 10.0, 30.0
+    hot = planner.plan(t + 600, 21.9, 22.0, 3.0, 78.0)
+    assert hot < cool
+
+
+def test_a_model_stored_before_the_valve_curves_keeps_what_it_learned():
+    model, _planner, _log = simulate(3)
+    stored = model.as_dict()
+    old = {k: v for k, v in stored.items() if k not in ("estimators", "chosen")}
+    old["estimators"] = [{k: v for k, v in e.items() if k != "curve"} for e in stored["estimators"] if tuple(e["curve"]) == CURVES[0]]
+    old["chosen"] = 25.0  # a delay alone, as stored before
+    again = RoomModel(old)
+    straight = [e for e in again.estimators if e.curve == CURVES[0]]
+    assert all(e.seen > 0 for e in straight)
+    assert all(e.seen == 0 for e in again.estimators if e.curve != CURVES[0])

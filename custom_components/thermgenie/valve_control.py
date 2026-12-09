@@ -4,9 +4,12 @@ The room is described by a small heat balance, in kelvin per hour:
 
     dT/dt = a * h - b * (T - T_out) + c
 
-h is the heat the radiators give off. It follows the valve opening times the
+h is the heat the radiators give off. It follows what the valve lets through times the
 flow temperature above the room with a delay, because a radiator warms up and
-cools down slowly. a says how strongly the radiators heat the room, b how fast it
+cools down slowly. A radiator valve is no straight line: below some opening nothing
+flows, and well before it is fully open the radiator gets all it can (a bedroom valve
+gave nothing below 22 % and everything from 35 %). A radiator also gives off more than
+twice the heat at twice the flow temperature above the room. Both are learned or built in. a says how strongly the radiators heat the room, b how fast it
 loses heat to the outside, c what else warms it (sun, people, the neighbours).
 
 The model learns a, b and c all the time with recursive least squares, for several
@@ -23,7 +26,16 @@ from typing import Any
 
 FLOW_NORM = 40.0  # K of flow above the room that count as one unit of heat
 FLOW_DEFAULT = 55.0  # assumed flow without a sensor
-TAUS_MIN = (10.0, 25.0, 45.0, 75.0)  # radiator delays that are tried, in minutes
+TAUS_MIN = (10.0, 25.0, 45.0, 75.0, 110.0)  # radiator delays that are tried, in minutes
+# Valve curves that are tried: below the first opening nothing flows, from the second the radiator gets
+# all it can. Replayed on a week of the bedroom, a straight valve line overshot by 4.4 Kh a day: the
+# model saw 20 % do nothing, opened further, and the next 10 % gave the full radiator.
+# Only the straight line and clearly steep curves are tried: mildly bent ones fitted as well as the straight
+# line wherever the valve never opened far, and planned with them the living room got no better.
+CURVES = ((0.0, 100.0), (20.0, 60.0), (15.0, 40.0), (20.0, 35.0))
+TIE_RMSE = 1.05  # fits this close to the best count as equally good
+CURVE_RMSE = 0.85  # share of the fit of the straight valve line a bent one must reach to be used
+FLOW_EXPONENT = 1.25  # a radiator gives off more than in proportion to how much warmer it is than the room
 WINDOW_SEC = 15 * 60  # the slope of the room temperature is measured over this time
 MIN_STEP_SEC = 60  # samples closer than this are skipped
 MAX_GAP_SEC = 30 * 60  # a longer gap starts the measurement again
@@ -58,6 +70,11 @@ TRIM_FAST_ERROR = 0.3  # K below the target from which a room that does not warm
 TRIM_FAST_SLOPE = 0.1  # K/h, a room rising slower than this is not warming
 TRIM_FAST_WAIT_MAX = 45 * 60  # s, a slow room (long delay) must not keep a cold room waiting for hours
 TRIM_MAX = 40.0
+FLOW_RATIO_MIN = 0.3  # the flow factor the correction is converted with, kept within reason
+FLOW_RATIO_MAX = 3.0
+BURST_MIN = (15.0, 30.0, 60.0)  # how long a burst may last before it is taken back
+BURST_STEEP_FULL = 60.0  # a valve curve that is full from this opening on is steep enough for bursts
+HEAT_COMING_SHARE = 0.8  # heat still building up in the radiator that lifts the room this share of the way is enough
 # The slow correction learns only what stays off near the target. Far from it the plan is on its way
 # there: a target raised by 2 K wound it up by 7.5 in one evening (living room, 3 Dec), and 80 % of
 # what it moved in a week came from such ways up and down, not from the room being off the model.
@@ -92,15 +109,45 @@ VALVE_SMALL_GAP_SEC = 30 * 60  # a move of one step waits this long
 CURVE_OUTDOOR = (-10.0, -5.0, 0.0, 5.0, 10.0, 15.0)
 
 
-def heat_input(valve: float, room: float, flow: float | None) -> float:
-    """Return what the radiators give the room for an opening in percent, before their delay."""
+def valve_share(valve: float, curve: tuple[float, float] = CURVES[0]) -> float:
+    """Return the share of the full flow a valve lets through at an opening in percent."""
+    start, full = curve
+    return _clamp((valve - start) / max(full - start, 1.0), 0.0, 1.0)
+
+
+def flow_factor(room: float, flow: float | None) -> float:
+    """Return how much heat a radiator gives for its flow, one unit at FLOW_NORM above the room."""
     if flow is None:
-        return valve / 100.0
-    return valve / 100.0 * max(flow - room, 0.0) / FLOW_NORM
+        return 1.0
+    factor: float = (max(flow - room, 0.0) / FLOW_NORM) ** FLOW_EXPONENT
+    return factor
+
+
+def heat_input(valve: float, room: float, flow: float | None, curve: tuple[float, float] = CURVES[0]) -> float:
+    """Return what the radiators give the room for an opening in percent, before their delay."""
+    return valve_share(valve, curve) * flow_factor(room, flow)
+
+
+def valve_for_share(share: float, curve: tuple[float, float]) -> float:
+    """Return the opening in percent that lets the share of the full flow through."""
+    start, full = curve
+    if share <= 0.0:
+        return 0.0
+    return _clamp(start + share * (full - start), 0.0, 100.0)
 
 
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
+
+
+def _curve(value: Any) -> tuple[float, float]:
+    """Read a stored valve curve, the straight line for anything else."""
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        start, full = _number(value[0], -1.0), _number(value[1], -1.0)
+        for curve in CURVES:
+            if curve == (start, full):
+                return curve
+    return CURVES[0]
 
 
 def _number(value: Any, default: float) -> float:
@@ -178,8 +225,9 @@ class Estimator:
     more beside the room, and clean data did not bring them back.
     """
 
-    def __init__(self, tau_min: float, data: dict[str, Any] | None = None) -> None:
+    def __init__(self, tau_min: float, data: dict[str, Any] | None = None, curve: tuple[float, float] = CURVES[0]) -> None:
         self.tau_min = tau_min
+        self.curve = curve
         self.heat = 0.0
         self.restart()
         if data:
@@ -253,6 +301,7 @@ class Estimator:
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            "curve": list(self.curve),
             "theta": [round(v, 5) for v in self.theta],
             "raw": [round(v, 5) for v in self.raw],
             "p": [[round(v, 6) for v in row] for row in self.p],
@@ -280,11 +329,11 @@ class RoomModel:
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         data = data if isinstance(data, dict) else {}
-        stored = {}
+        stored: dict[tuple[float, tuple[float, float]], dict[str, Any]] = {}
         for kept in data.get("estimators") or []:  # a damaged entry starts again, it must not stop the thermostat
             if isinstance(kept, dict) and (tau := _number(kept.get("tau_min"), 0.0)):
-                stored[tau] = kept
-        self.estimators = [Estimator(tau, stored.get(tau)) for tau in TAUS_MIN]
+                stored[(tau, _curve(kept.get("curve")))] = kept  # stored before the curves: the straight line
+        self.estimators = [Estimator(tau, stored.get((tau, curve)), curve) for curve in CURVES for tau in TAUS_MIN]
         self.samples = int(_number(data.get("samples"), 0.0))
         self.heating_samples = int(_number(data.get("heating_samples"), 0.0))
         self.cooling_samples = int(_number(data.get("cooling_samples"), 0.0))
@@ -295,7 +344,12 @@ class RoomModel:
         self.pi_integral: float | None = None if data.get("pi_integral") is None else _clamp(_number(data.get("pi_integral"), 0.0), -PI_I_MAX, PI_I_MAX)
         self.trim = _clamp(_number(data.get("trim"), 0.0), -TRIM_MAX, TRIM_MAX)  # the correction of the planned opening, kept as well
         self.bias = 0.0  # K/h the model was off lately, corrects the plan until the fit catches up
-        self._chosen: float | None = _number(data.get("chosen"), 0.0) or None  # the delay in use
+        chosen = data.get("chosen")
+        # the delay and valve curve in use; a delay alone was stored before the curves
+        self._chosen: tuple[float, tuple[float, float]] | None = (
+            (_number(chosen[0], 0.0), _curve(chosen[1])) if isinstance(chosen, list) and len(chosen) == 2
+            else (_number(chosen, 0.0), CURVES[0]) if chosen else None
+        )
         self._window: deque[_Sample] = deque()
         self._last: float | None = None
 
@@ -309,10 +363,23 @@ class RoomModel:
         if not scored:
             return self.estimators[1]
         leader = min(scored, key=_mse)
-        held = next((e for e in scored if e.tau_min == self._chosen), None)
+        # Where the valve never opened far, a bent and a straighter curve fit the same and only differ where
+        # nothing was measured. Then the straighter one is taken: the living room fitted (10, 60) and (10, 100)
+        # equally well, and planned with the steeper one it got warmer and colder at once.
+        tied = [e for e in scored if _mse(e) <= TIE_RMSE**2 * _mse(leader)]
+        leader = min(tied, key=lambda e: (CURVES.index(e.curve), _mse(e)))
+        # A bent valve curve has to earn its place: it predicts better almost always a little, also where
+        # the valve is a straight line, and planned with the wrong bend the living room got warmer and colder
+        # at once. Only a clearly better fit (the bedroom: 0.28 against 0.32 K) is taken.
+        straight = [e for e in scored if e.curve == CURVES[0]]
+        if straight and leader.curve != CURVES[0]:
+            plain = min(straight, key=_mse)
+            if _mse(leader) > CURVE_RMSE**2 * _mse(plain):
+                leader = plain
+        held = next((e for e in scored if (e.tau_min, e.curve) == self._chosen), None)
         if held is not None and _mse(leader) > SWITCH_RMSE**2 * _mse(held):
             return held
-        self._chosen = leader.tau_min
+        self._chosen = (leader.tau_min, leader.curve)
         return leader
 
     @property
@@ -350,9 +417,8 @@ class RoomModel:
             self.interrupt()
         seconds = 0.0 if self._last is None else now - self._last
         self._last = now
-        heat = heat_input(valve, room, flow)
         for estimator in self.estimators:
-            estimator.advance(heat, seconds)
+            estimator.advance(heat_input(valve, room, flow, estimator.curve), seconds)
         if flow is not None:
             self.flow_mean = flow if self.flow_mean is None else round(0.99 * self.flow_mean + 0.01 * flow, 2)
         self._window.append(_Sample(now, room, outdoor, [e.heat for e in self.estimators]))
@@ -389,6 +455,10 @@ class RoomModel:
 
     def simulate(self, room: float, outdoor: float, flow: float | None, valve: float, minutes: float, heat: float | None = None) -> list[float]:
         """Return the room temperature every plan step for a valve held constant."""
+        return self.simulate_schedule(room, outdoor, flow, [valve] * int(minutes // PLAN_STEP_MIN), heat)
+
+    def simulate_schedule(self, room: float, outdoor: float, flow: float | None, valves: list[float], heat: float | None = None) -> list[float]:
+        """Return the room temperature every plan step for a valve opening per plan step."""
         best = self.best
         a, b, c = best.theta
         c += self.bias
@@ -396,20 +466,23 @@ class RoomModel:
         step_h = PLAN_STEP_MIN / 60.0
         k = 1.0 - exp(-PLAN_STEP_MIN / best.tau_min)
         temps = []
-        for _ in range(int(minutes // PLAN_STEP_MIN)):
-            heat += (heat_input(valve, room, flow) - heat) * k
+        for valve in valves:
+            heat += (heat_input(valve, room, flow, best.curve) - heat) * k
             room += step_h * (a * heat - b * (room - outdoor) + c)
             temps.append(room)
         return temps
 
     def steady_valve(self, target: float, outdoor: float, flow: float | None) -> float | None:
         """Return the opening that holds the target for good, None when it cannot."""
-        a, b, c = self.best.theta
-        unit = heat_input(100.0, target, flow)
+        best = self.best
+        a, b, c = best.theta
+        unit = flow_factor(target, flow)
         if a <= 0 or unit <= 0:
             return None
-        need = (b * (target - outdoor) - c) / (a * unit) * 100.0
-        return round(_clamp(need, 0.0, 100.0), 1)
+        share = (b * (target - outdoor) - c) / (a * unit)
+        if share >= 1.0:
+            return 100.0
+        return round(valve_for_share(share, best.curve), 1)
 
     def summary(self, target: float, flow: float | None) -> dict[str, Any]:
         """What the model knows, for the card and the history."""
@@ -420,6 +493,7 @@ class RoomModel:
             "ready": self.ready,
             "samples": self.samples,
             "delay_min": best.tau_min,
+            "valve_curve": list(best.curve),
             "heating_power": round(a, 3),
             "heat_loss": round(b, 4),
             "extra_heat": round(c, 3),
@@ -439,7 +513,7 @@ class RoomModel:
             "flow_mean": self.flow_mean,
             "pi_integral": None if self.pi_integral is None else round(self.pi_integral, 2),
             "trim": round(self.trim, 2),
-            "chosen": self._chosen,
+            "chosen": None if self._chosen is None else [self._chosen[0], list(self._chosen[1])],
         }
 
 
@@ -562,15 +636,36 @@ class ValvePlanner:
             return _clamp(PI_KP * ahead_error + self.pi_integral, 0.0, 100.0)
         self.mode = "model"
         self.forecast = None
+        model = self.model
+        # The correction is kept in percent at a flow FLOW_NORM above the room and turned into percent at the
+        # flow now: learned on a 50 degree evening, +3 % gave the bedroom almost twice the heat once the flow
+        # rose to 77 degrees, on top of the rest of the plan (8 Dec: 16.5 to 18.0 degrees within 50 minutes).
+        ratio = _clamp(flow_factor(room, flow), FLOW_RATIO_MIN, FLOW_RATIO_MAX)
+        offset = self.trim / ratio
+        # Clearly too warm, the correction must not hold the valve open by itself: it was learned near the
+        # target and no longer learns out here, so nothing would ever take it back.
+        acting = min(offset, 0.0) if error < -TRIM_BAND else offset
+        horizon = int(HORIZON_MIN // PLAN_STEP_MIN)
+        # A room that does not warm counts as starved only once the radiator gives what the valve and the flow
+        # let through. While its heat is still building up, more is on its way: after the flow rose from 55 to
+        # 77 degrees the bedroom stood still for another half hour, was taken for starved, and overshot.
+        # Only heat that is enough counts: a small opening that is still warming up does not keep a cold
+        # room waiting, that left the bedroom cold all evening before.
+        best_estimator = model.best
+        feeding = heat_input(self.last_valve or 0.0, room, flow, best_estimator.curve)  # as the model saw the valve
+        coming = best_estimator.theta[0] * max(feeding - best_estimator.heat, 0.0) * best_estimator.tau_min / 60.0
+        on_its_way = coming >= HEAT_COMING_SHARE * error
+        starved = starved and not on_its_way
         gain = TRIM_GAIN if abs(error) <= TRIM_BAND else 0.0
         if starved or (settled and error < -OVERSHOOT_FREE and slope > 0.0):
-            # The room plainly does not follow the model, at a small opening a valve gives far less than a
-            # straight line through its range says. The slow trim needs a day for that, the room is cold now.
+            # The room plainly does not follow the model. The slow trim needs a day for that, the room is cold now.
             gain = TRIM_FAST_GAIN
-        best, best_cost = 0.0, None
         settle = SETTLE_MIN // PLAN_STEP_MIN
-        for step in range(0, int(_clamp(largest, 0.0, 100.0)) + 1, int(VALVE_STEP)):
-            temps = self.model.simulate(room, outdoor, flow, float(step), HORIZON_MIN)
+        top = int(_clamp(largest, 0.0, 100.0))
+        openings = [float(v) for v in range(0, top + 1, int(VALVE_STEP))]
+
+        def cost_of(schedule: list[float]) -> float:
+            temps = model.simulate_schedule(room, outdoor, flow, [max(v - acting, 0.0) for v in schedule])
             cost = 0.0
             for temp in temps[settle:]:
                 over = temp - target
@@ -578,24 +673,38 @@ class ValvePlanner:
                 cost += weight * over * over
             cost += 3.0 * (temps[-1] - target) ** 2
             if self.last_valve is not None:
-                cost += MOVE_WEIGHT * (step - self.last_valve) ** 2
-            if best_cost is None or cost < best_cost:
-                best, best_cost = float(step), cost
+                cost += MOVE_WEIGHT * (schedule[0] - self.last_valve) ** 2
+            cost += MOVE_WEIGHT * (schedule[-1] - schedule[0]) ** 2
+            return cost
+
+        # Besides an opening held for the whole horizon, a burst that is taken back later: a strong radiator
+        # in a small room needs a short wide opening to start and much less once warm. Held for two hours, the
+        # one opening the plan could choose was either too small to warm the room or far too much later on.
+        # Only a valve that gives the full radiator well before it is fully open needs the burst: with a
+        # valve close to a straight line, replayed on a week of the living room and the bath, the bursts
+        # kept the rooms warmer than wanted and moved the valves more often for nothing.
+        bursts = BURST_MIN if model.best.curve[1] <= BURST_STEEP_FULL else ()
+        best, best_cost = 0.0, None
+        for first in openings:
+            plans = [[first] * horizon]
+            for burst in bursts:
+                lead = int(burst // PLAN_STEP_MIN)
+                plans += [[first] * lead + [then] * (horizon - lead) for then in openings if then < first]
+            for schedule in plans:
+                cost = cost_of(schedule)
+                if best_cost is None or cost < best_cost:
+                    best, best_cost = first, cost
         # The correction only acts while the valve can still follow it. A room kept warm by the sun, the
         # afterglow or a lower night target with the valve already shut must not wind it down any further:
         # that would starve the room for hours afterwards, the slow correction needs a day to win it back.
         # The same holds upwards at the largest opening.
-        trim = self.trim + gain * error * hours
+        moved = offset + gain * error * hours
         if error < 0.0:
-            trim = max(trim, min(self.trim, -best))
+            moved = max(moved, min(offset, -best))
         elif error > 0.0:
-            trim = min(trim, max(self.trim, largest - best))
-        self.trim = _clamp(trim, -TRIM_MAX, TRIM_MAX)
-        # Clearly too warm, the correction must not hold the valve open by itself: it was learned near the
-        # target and no longer learns out here, so nothing would ever take it back. It stays as it is for
-        # the time the room is near the target again.
-        acting = min(self.trim, 0.0) if error < -TRIM_BAND else self.trim
-        return _clamp(best + acting, 0.0, largest)
+            moved = min(moved, max(offset, largest - best))
+        self.trim = _clamp(moved * ratio, -TRIM_MAX, TRIM_MAX)
+        return _clamp(best, 0.0, largest)
 
     def command(self, now: float, wanted: float) -> float | None:
         """Return the opening to send now, None when the valve stays where it is."""

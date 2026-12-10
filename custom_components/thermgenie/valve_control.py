@@ -70,6 +70,10 @@ TRIM_FAST_ERROR = 0.3  # K below the target from which a room that does not warm
 TRIM_FAST_SLOPE = 0.1  # K/h, a room rising slower than this is not warming
 TRIM_FAST_WAIT_MAX = 45 * 60  # s, a slow room (long delay) must not keep a cold room waiting for hours
 TRIM_MAX = 40.0
+# Warming up: far below the target the radiator gives everything it has. The plan held a bath at 5 to 20 %
+# for an hour and a half after the wake-up preset (10 Dec 2026) and it was not warm in time.
+WARMUP_START = 0.5  # K below the target from which the valve opens fully
+WARMUP_END = 0.15  # K: it closes down once the room, or where it is heading, is this close
 FLOW_RATIO_MIN = 0.3  # the flow factor the correction is converted with, kept within reason
 FLOW_RATIO_MAX = 3.0
 BURST_MIN = (15.0, 30.0, 60.0)  # how long a burst may last before it is taken back
@@ -529,6 +533,7 @@ class ValvePlanner:
         self.forecast: float | None = None  # where the PI regulator expects the room, for the history
         self._open_since: tuple[float, float, float, float] | None = None  # valve wide open for a cold room since, room then, coldest point since, room there
         self.no_heat = False  # wide open for an hour and the room does not rise: the radiator gives no heat
+        self.warming = False  # wide open to warm the room up to its target
 
     @property
     def pi_integral(self) -> float | None:
@@ -607,6 +612,15 @@ class ValvePlanner:
         # closes it, must not start the wait again: a cold room stayed cold for hours that way.
         settled = self._opened_at is not None and now - self._opened_at > min(2 * self.model.best.tau_min * 60.0, TRIM_FAST_WAIT_MAX)
         starved = settled and error > TRIM_FAST_ERROR and slope < TRIM_FAST_SLOPE
+        # Far below the target the valve opens fully. It closes down early enough that the heat still
+        # coming from the radiator carries the room the rest of the way, then the plan takes over again.
+        # Neither the integral nor the correction learn on the way up, it is not the room being off.
+        ahead = room + max(slope, 0.0) * self.lead_hours()
+        if (error >= WARMUP_START or (self.warming and error > WARMUP_END)) and target - ahead > WARMUP_END:
+            self.warming = True
+            self.forecast = round(ahead, 2)
+            return _clamp(largest, 0.0, 100.0)
+        self.warming = False
         if not (self.model.ready or (self.mode == "model" and self.model.fits(KEEP_RMSE))):
             self.mode = "pi"
             need = _clamp(1.5 * (target - outdoor), 5.0, 60.0)

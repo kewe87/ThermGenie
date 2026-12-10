@@ -257,7 +257,9 @@ Heizkörperthermostate, deren Ventilöffnung sich setzen lässt (zum Beispiel So
 ThermGenie direkt steuern. Statt eines verschobenen Sollwerts erhält das Ventil eine Öffnung in Prozent. Dafür lernt
 ThermGenie laufend ein kleines Wärmemodell des Raums: wie stark die Heizkörper bei welcher Vorlauftemperatur heizen,
 wie schnell der Raum nach außen Wärme verliert und wie träge die Heizkörper sind. Mit diesem Modell plant es die
-Öffnung zwei Stunden voraus und schließt rechtzeitig, bevor der Raum überschwingt. Bis das Modell den Raum kennt,
+Öffnung zwei Stunden voraus und schließt rechtzeitig, bevor der Raum überschwingt. Liegt der Raum mindestens ein halbes Grad unter dem Ziel,
+etwa morgens nach dem Wechsel von Eco auf Komfort, öffnet das Ventil zum Aufheizen ganz (bis zur *Größten Ventilöffnung*) und
+nimmt erst zurück, wenn die Wärme, die noch im Heizkörper steckt, den Raum den Rest des Weges trägt. Bis das Modell den Raum kennt,
 meist nach zwei bis drei Tagen, regelt ein einfacher Regler die Ventile. Auch er schaut voraus: Steigt der
 Raum schnell, bremst er nach dem Stand, den der Raum mit dem Nachheizen der Heizkörper erreichen wird. Eine lange warme Phase, etwa ein warmer Abend, lässt ihn nicht vergessen, dass der Raum
 überhaupt Wärme braucht: Er behält die Hälfte eines groben Bedarfs nach der Außentemperatur und heizt deshalb sofort

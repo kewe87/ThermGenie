@@ -257,7 +257,9 @@ Radiator thermostats whose valve opening can be set (for example the Sonoff TRVZ
 ThermGenie directly. Instead of a shifted setpoint the valve gets an opening in percent. For this ThermGenie keeps
 learning a small heat model of the room: how strongly the radiators heat at which flow temperature, how fast the room
 loses heat to the outside and how slow the radiators are. With it, the opening is planned two hours ahead and the valve
-closes in time before the room overshoots. Until the model knows the room, usually after two to three days, a simple
+closes in time before the room overshoots. When the room is at least half a degree below its target, say in the
+morning after eco turned to comfort, the valve opens fully to warm up (up to the *Largest valve opening*) and only
+closes down once the heat still in the radiator carries the room the rest of the way. Until the model knows the room, usually after two to three days, a simple
 regulator drives the valves. It looks ahead too: when the room rises fast, it brakes by where the afterglow of
 the radiators will take it. A long warm spell, say a warm evening, does not make it forget the room needs heat at all: it keeps
 half of a rough need from the outdoor temperature, so it heats again right away when the room drops below the

@@ -551,3 +551,31 @@ def test_a_model_stored_before_the_valve_curves_keeps_what_it_learned():
     straight = [e for e in again.estimators if e.curve == CURVES[0]]
     assert all(e.seen > 0 for e in straight)
     assert all(e.seen == 0 for e in again.estimators if e.curve != CURVES[0])
+
+
+def test_a_cold_room_warms_up_with_the_valve_fully_open():
+    # The bath after the wake-up preset: 2 K below the target the valve opens fully instead of the
+    # 5 to 20 % the plan held for an hour and a half (10 Dec 2026)
+    model, planner, _log = simulate(4)
+    assert model.ready
+    t = 4 * 86400.0
+    assert planner.plan(t, 20.3, 22.5, 3.0, 60.0) == 100.0
+    assert planner.warming
+    assert planner.plan(t + 300, 20.4, 22.5, 3.0, 60.0, 60.0) == 60.0  # within the largest opening
+
+
+def test_the_warm_up_ends_before_the_target():
+    planner = ValvePlanner(RoomModel())
+    t = 0.0
+    for room in (20.0, 20.4, 20.8, 21.2, 21.6, 22.0):
+        wanted = planner.plan(t, room, 22.5, 3.0, 60.0)
+        t += 600
+    # rising 2.4 K/h: the heat still in the radiator carries the room the rest of the way
+    assert not planner.warming
+    assert wanted < 100.0
+
+
+def test_a_room_close_to_its_target_is_not_warmed_up():
+    planner = ValvePlanner(RoomModel())
+    planner.plan(0.0, 21.7, 22.0, 3.0, 60.0)
+    assert not planner.warming

@@ -1693,6 +1693,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         return {
             "valve": openings[0] if len(set(openings)) == 1 else None,
             "control": self._planner.mode if any(d.regulated for d in devices) else "device" if None in openings else "closed",
+            "warming": self._planner.warming,
             "trim": round(self._planner.trim, 1),
             "forecast": self._planner.forecast,
             "bias": round(self.runtime.model.bias, 3),

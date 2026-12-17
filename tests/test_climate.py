@@ -1065,6 +1065,19 @@ async def test_valve_control_drives_the_valve_and_keeps_the_setpoint_as_fallback
     assert hass.states.get("sensor.wohnbereich_valve_opening").state == str(opening)
 
 
+async def test_a_valve_opened_by_the_valve_control_heats_whatever_the_device_reports(hass, radio):
+    """A TRVZB driven by its opening degree reported idle with the valve wide open (bath, Dec 17, 2026)."""
+    devices(hass)
+    valves(hass)
+    hass.states.async_set(SENSOR, "19.0")
+    await setup(hass, valve_control={WZ: OPEN_WZ})
+    for heater in (WZ, KU):
+        hass.states.async_set(heater, "heat", {**hass.states.get(heater).attributes, "hvac_action": "idle"})
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    assert radio.numbers(OPEN_WZ)[-1] > 0
+    assert hass.states.get(ENTITY).attributes["hvac_action"] == "heating"
+
+
 async def test_valve_control_keeps_the_bursts_of_a_strong_radiator_small(hass, radio):
     devices(hass)
     valves(hass)

@@ -463,7 +463,14 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
             return HVACAction.FAN
         working = HVACAction.HEATING if self._mode == HVACMode.HEAT else HVACAction.COOLING
         role = self._mode.value
-        reported = {s.attributes.get("hvac_action") for d in self._devices if self._acts(d) and (s := self.hass.states.get(d.entity_id))}
+        # Under valve control the opening ThermGenie gives is what heats: a TRVZB driven by its opening degree
+        # reports idle with the valve wide open, and the room watch then took a heated bath for an open valve
+        driven = {d.entity_id: o for d in self._valve_devices if self._acts(d) and not d.kept and (o := self._planner.last_valve if d.regulated else d.valve) is not None}
+        if self._mode == HVACMode.HEAT and any(o > 0 for o in driven.values()):
+            return working
+        reported = {s.attributes.get("hvac_action") for d in self._devices if self._acts(d) and d.entity_id not in driven and (s := self.hass.states.get(d.entity_id))}
+        if self._mode == HVACMode.HEAT and driven and not reported - {None}:
+            return HVACAction.IDLE  # every valve under valve control is closed
         if reported - {None}:
             return working if working in reported else HVACAction.IDLE
         room = self._reference(role)

@@ -539,6 +539,13 @@ or reset of a thermostat that lost its calibration. You get an urgent message, a
 After-heat that flattens within half an hour, a shower (humidity rises with it) and sensor jumps do not trigger it. When the room cools
 again, the warning ends.
 
+If devices warm the room as well, such as a computer, a 3D printer or a rack, choose their power sensors under
+*Waste heat sources*. If they give off at least *Waste heat counts from* (default 150 W) on average over the last 45 minutes,
+a room that gets warmer counts as heated by them, and no warning comes. A sensor that does not report counts as 0 W.
+
+Under direct drive a room heats while ThermGenie gives its valve an opening above 0 %, whatever the thermostat itself
+reports: a Sonoff TRVZB driven by its opening degree often reports idle with its valve open.
+
 A valve that is merely open above its setpoint does not count as a fault: radiator thermostats often close only some kelvin above it. If
 you still get warnings although everything is fine, raise
 the limit or the waiting time. In a room with a heating lock, an open valve triggers the lock.

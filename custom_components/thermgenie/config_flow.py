@@ -62,6 +62,8 @@ from .const import (
     CONF_VALVES,
     CONF_VALVE_LIMIT,
     CONF_VALVE_WAIT,
+    CONF_WASTE_HEAT,
+    CONF_WASTE_HEAT_ABOVE,
     CONF_VALVE_CONTROL,
     CONF_VALVE_MAX,
     OPENING_SUFFIX,
@@ -368,7 +370,7 @@ class _Steps(ConfigEntryBaseFlow):
         heaters = self.values.get(CONF_HEATERS, [])
         if user_input is not None:
             valves = {e: user_input.pop(f"valve_{i}") for i, e in enumerate(heaters, 1) if user_input.get(f"valve_{i}")}
-            self._take({k: v for k, v in user_input.items() if not k.startswith("valve_") or k in (CONF_VALVE_LIMIT, CONF_VALVE_WAIT)})
+            self._take({k: v for k, v in user_input.items() if not k.startswith("valve_") or k in (CONF_VALVE_LIMIT, CONF_VALVE_WAIT)}, CONF_WASTE_HEAT)
             self.values[CONF_VALVES] = valves
             return await self._after("valves")
         known = self.values.get(CONF_VALVES, {})
@@ -377,6 +379,8 @@ class _Steps(ConfigEntryBaseFlow):
             schema[vol.Optional(f"valve_{i}", description={"suggested_value": known.get(e)})] = _entity(["sensor"])
         schema[self._def(CONF_VALVE_LIMIT)] = _number(1, 100, 1, "%")
         schema[self._def(CONF_VALVE_WAIT)] = _number(5, 720, 5, "min")
+        schema[self._opt(CONF_WASTE_HEAT)] = selector.EntitySelector(selector.EntitySelectorConfig(domain=["sensor"], device_class=["power"], multiple=True))
+        schema[self._def(CONF_WASTE_HEAT_ABOVE)] = _number(10, 5000, 10, "W")
         names = "\n".join(f"- **{i}:** {self._device_name(e)}" for i, e in enumerate(heaters, 1))
         return self.async_show_form(step_id="valves", data_schema=vol.Schema(schema), description_placeholders={"devices": names})
 

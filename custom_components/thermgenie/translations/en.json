@@ -496,7 +496,13 @@
           "valve_5": "Valve position 5",
           "valve_6": "Valve position 6",
           "valve_limit": "A valve counts as open from",
-          "valve_wait_min": "Warn after"
+          "valve_wait_min": "Warn after",
+          "waste_heat_sensors": "Waste heat sources",
+          "waste_heat_above": "Waste heat counts from"
+        },
+        "data_description": {
+          "waste_heat_sensors": "Optional. Power sensors of devices that warm the room as well, such as a computer, a 3D printer or a rack. While they give off enough heat, ThermGenie does not warn about a room that gets warmer without heating.",
+          "waste_heat_above": "If the power of the waste heat sources averages at least this over the last 45 minutes, it explains a room that gets warmer."
         }
       },
       "valve_control": {

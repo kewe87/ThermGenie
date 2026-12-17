@@ -496,7 +496,13 @@
           "valve_5": "Ventilstellung 5",
           "valve_6": "Ventilstellung 6",
           "valve_limit": "Ventil gilt als offen ab",
-          "valve_wait_min": "Warnen nach"
+          "valve_wait_min": "Warnen nach",
+          "waste_heat_sensors": "Abwärme-Quellen",
+          "waste_heat_above": "Abwärme zählt ab"
+        },
+        "data_description": {
+          "waste_heat_sensors": "Optional. Leistungssensoren von Geräten, die den Raum mitheizen, etwa PC, 3D-Drucker oder Rack. Geben sie genug Wärme ab, warnt ThermGenie nicht, wenn der Raum ohne Heizung wärmer wird.",
+          "waste_heat_above": "Liegt die Leistung der Abwärme-Quellen im Mittel der letzten 45 Minuten mindestens hier, erklärt sie einen wärmer werdenden Raum."
         }
       },
       "valve_control": {

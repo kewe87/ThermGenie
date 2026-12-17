@@ -546,6 +546,13 @@ Firmware-Update oder Reset eines Thermostats, das dabei seine Kalibrierung verlo
 *Ventil schließt nicht* wird aktiv (Eintrag `room`). Nachwärme, die nach einer halben Stunde abflacht, Duschen (die Luftfeuchte steigt mit)
 und Sprünge des Sensors lösen nichts aus. Sinkt die Temperatur wieder, ist die Warnung vorbei.
 
+Heizen Geräte den Raum mit, etwa ein PC, ein 3D-Drucker oder ein Rack, wählen Sie deren Leistungssensoren unter
+*Abwärme-Quellen*. Geben sie im Mittel der letzten 45 Minuten mindestens *Abwärme zählt ab* (Standard 150 W) ab, gilt
+ein wärmer werdender Raum als von ihnen geheizt, und es kommt keine Warnung. Ein Sensor, der nichts meldet, zählt als 0 W.
+
+Unter Direktsteuerung heizt ein Raum, solange ThermGenie seinem Ventil eine Öffnung über 0 % gibt, egal was das Thermostat
+selbst meldet: Ein Sonoff TRVZB, das über seinen Öffnungsgrad gesteuert wird, meldet oft „idle“, obwohl sein Ventil offen steht.
+
 Ein Ventil, das nur über seinem Stellwert noch offen steht, gilt nicht als Fehler: Thermostatventile schließen oft erst einige Kelvin
 darüber. Bekommen Sie trotzdem Warnungen, obwohl alles in Ordnung ist, erhöhen
 Sie die Grenze oder die Wartezeit. In einem Raum mit Heizsperre löst ein offenes Ventil die Sperre aus.

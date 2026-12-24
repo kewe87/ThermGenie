@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 import logging
+from math import isfinite
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.climate import HVACAction, HVACMode
@@ -103,9 +104,10 @@ class Routines:
         if state is None:
             return None
         try:
-            return float(state.state)
+            value = float(state.state)
         except ValueError:
             return None
+        return value if isfinite(value) else None
 
     def status(self, now: datetime) -> dict[str, Any]:
         """Tell the card what the routines are up to. A routine that is not set up is left out."""

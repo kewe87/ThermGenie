@@ -195,6 +195,11 @@ class _Steps(ConfigEntryBaseFlow):
     async def async_step_offsets(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Offset and brake per radiator, only asked when a room has several."""
         heaters = self.values.get(CONF_HEATERS, [])
+        # A radiator taken out of the room takes its valve along. Kept, the heating lock went on watching
+        # the valve of a radiator that is not part of the room any more.
+        for key in (CONF_VALVES, CONF_VALVE_CONTROL):
+            if key in self.values:
+                self.values[key] = {heater: entity for heater, entity in self.values[key].items() if heater in heaters}
         if len(heaters) < 2:
             self.values[CONF_OFFSETS] = {}
             self.values[CONF_KD_HEATERS] = {}

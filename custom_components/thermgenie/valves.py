@@ -1,6 +1,7 @@
 """Watch the valves: a radiator that was told to close and stays open gets a warning."""
 
 from datetime import datetime, timedelta
+from math import isfinite
 from typing import TYPE_CHECKING
 
 from homeassistant.components.climate import HVACAction, HVACMode
@@ -30,9 +31,10 @@ def valve_position(hass: HomeAssistant, entity: str) -> float | None:
     if state is None:
         return None
     try:
-        return float(state.state)
+        position = float(state.state)
     except ValueError:
         return None
+    return position if isfinite(position) else None
 
 
 def waste_heat(hass: HomeAssistant, entities: list[str]) -> float | None:
@@ -45,6 +47,8 @@ def waste_heat(hass: HomeAssistant, entities: list[str]) -> float | None:
         try:
             value = float(state.state)
         except ValueError:
+            continue
+        if not isfinite(value):
             continue
         total += max(value, 0.0) * WATTS.get(state.attributes.get("unit_of_measurement") or "W", 1.0)
         known = True

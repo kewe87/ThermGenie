@@ -3,6 +3,7 @@
 import asyncio
 from functools import partial
 import inspect
+from math import isfinite
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
@@ -185,7 +186,14 @@ class Device:
 
     @property
     def closing(self) -> str | None:
-        return self.opening.replace(OPENING_SUFFIX, CLOSING_SUFFIX) if self.opening else None
+        """Return the closing degree that belongs to the opening degree, found by its name.
+
+        An opening degree with a name of its own has no closing degree that could be told from it. Taken
+        for both, the opening was sent and right after it 100 minus the opening to the same number.
+        """
+        if not self.opening or OPENING_SUFFIX not in self.opening:
+            return None
+        return self.opening.replace(OPENING_SUFFIX, CLOSING_SUFFIX)
 
 
 # Push only: nothing is polled, and the actions decide for themselves when a device is written.
@@ -202,9 +210,11 @@ def _as_float(state: Any) -> float | None:
     if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
         return None
     try:
-        return float(state.state)
+        value = float(state.state)
     except ValueError:
         return None
+    # "nan" and "inf" are numbers for float(): calculated with, they filled every sum to its limit
+    return value if isfinite(value) else None
 
 
 class ThermGenieClimate(ClimateEntity, RestoreEntity):
@@ -628,7 +638,9 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         reported = self._last_report(entity, self.conf[CONF_SENSOR])
         if reported and (dt_util.utcnow() - reported).total_seconds() / 60 > SLOW_SENSOR_TIMEOUT_MIN:
             return None
-        return _as_float(self.hass.states.get(entity))
+        value = _as_float(self.hass.states.get(entity))
+        # A humidity that cannot be (a glitch below zero) has no dew point, the calculation raised an error
+        return value if value is not None and 0.0 < value <= 100.0 else None
 
     def _last_report(self, entity: str, partner: str | None) -> datetime | None:
         """Return when a sensor last reported.
@@ -685,6 +697,15 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         self._sensor_awaited = known is None and (now - self._started).total_seconds() <= SENSOR_GAP_SEC
         self._sensor_stale = not self._sensor_awaited
         return None
+
+    def _watch_sensor(self, now: datetime) -> None:
+        """Look whether the room sensor is alive, also while nothing is regulated on it.
+
+        Only the way to a setpoint looked at it. Off, with the window open or on a warm day a sensor
+        that died showed no fault, one that came back did not end its fault, and the frost watch of a
+        locked room went blind without a word.
+        """
+        self._fresh_reference(self.profile, now)
 
     def _read_window(self, last: State | None = None) -> None:
         """Read the window contact at the start. One that does not answer yet is taken as it was last seen."""
@@ -950,11 +971,16 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
 
     @callback
     def _on_window(self, event: Event[EventStateChangedData]) -> None:
+        old = event.data["old_state"]
         new = event.data["new_state"]
         if new is None or new.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             # A contact that is away for a moment says nothing. Taken as closed, a window open during a
             # restart of the radio had the room heated again until the contact was back.
             self._await_window()
+            return
+        if old is not None and old.state == new.state:
+            # Only an attribute changed (signal, battery, how sure the value is): the window is where it
+            # was. Taken as news, it started the delay again and had everything sent anew after it.
             return
         self._cancel_window_timer()
         wanted = new.state == STATE_ON
@@ -1465,6 +1491,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
             now = dt_util.utcnow()
             await self._async_step("outdoor temperature", lambda: self._update_outdoor(now))
             await self._async_step("thermal wellbeing", self._apply_feel)
+            await self._async_step("room sensor", lambda: self._watch_sensor(now))
             factor = 1.0
             if self.conf[CONF_LEARN]:
                 try:
@@ -1618,8 +1645,10 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
             kept = planner.learned()
             largest = float(self.conf.get(CONF_VALVE_MAX) or 100.0)
             wanted = planner.plan(now.timestamp(), room, self._control_target(now), self._outdoor_or_default(), self._flow(), largest)
-            if planner.mode == "pi":
-                wanted *= largest / 100.0  # a strong radiator: the simple regulator works within the smaller range
+            if planner.mode == "pi" and not planner.warming:
+                # A strong radiator: the simple regulator works within the smaller range. The warm-up already
+                # asks for the largest opening: scaled once more, 30 % became 9 % and the room stayed cold.
+                wanted *= largest / 100.0
             planner.command(now.timestamp(), min(wanted, largest))
             planner.watch(now.timestamp(), room, self._control_target(now), largest)
             if planner.learned() != kept:

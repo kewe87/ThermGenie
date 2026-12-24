@@ -576,6 +576,7 @@ class ValvePlanner:
         """Start the measurement again. What the room needs stays, only forgetting the model clears it."""
         self._open_since = None
         self.no_heat = False
+        self.warming = False
         self.last_time = None
         self.trend.clear()
         self.forecast = None

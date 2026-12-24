@@ -22,6 +22,24 @@
           "window_sensor": "Optional. Bei offenem Fenster fällt die Heizung auf Frostschutz, die Klimaanlage geht aus."
         }
       },
+      "reconfigure": {
+        "title": "Raum und Geräte",
+        "description": "Andere Geräte für diesen Raum: Raumfühler, Heizkörper, Klimaanlage und Fenster. Der Thermostat behält seinen Namen, seine Entitäten und das Gelernte.",
+        "data": {
+          "temperature_sensor": "Raumfühler",
+          "humidity_sensor": "Luftfeuchte",
+          "heaters": "Heizgeräte",
+          "cooler": "Klimaanlage",
+          "window_sensor": "Fensterkontakt"
+        },
+        "data_description": {
+          "temperature_sensor": "Der Fühler, dessen Wert im Raum zählt, zum Beispiel an der Couch.",
+          "humidity_sensor": "Optional. Damit rechnet ThermGenie Taupunkt, Humidex und gefühlte Temperatur selbst.",
+          "heaters": "Ein Thermostat kann mehrere Heizkörper eines Raums führen.",
+          "cooler": "Optional. Heizen und Kühlen laufen nie gleichzeitig.",
+          "window_sensor": "Optional. Bei offenem Fenster fällt die Heizung auf Frostschutz, die Klimaanlage geht aus."
+        }
+      },
       "offsets": {
         "title": "Versatz und Bremse je Heizkörper",
         "description": "Heizkörper in diesem Thermostat:\n{devices}\n\nDer Versatz verschiebt den Sollwert, die Bremse wirkt beim Anfahren des Ziels. Ein großer Heizkörper, der stark nachheizt, braucht eine stärkere Bremse.",

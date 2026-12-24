@@ -4,13 +4,13 @@ from datetime import datetime
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
+from homeassistant.const import PERCENTAGE, STATE_UNAVAILABLE, EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import ThermGenieConfigEntry
-from .const import CONF_HUMIDITY, CONF_VALVE_CONTROL, CONF_LEARN, CONF_SLEEP, CONF_TUNING, CONF_WAKE, DEFAULTS, TUNING_MANUAL
+from .const import CONF_HUMIDITY, CONF_SENSOR, CONF_VALVE_CONTROL, CONF_LEARN, CONF_SLEEP, CONF_TUNING, CONF_WAKE, DEFAULTS, TUNING_MANUAL
 from .climate import Device
 from .entity import ThermostatEntity
 from .optimizer import PHASES_PER_STEP
@@ -47,6 +47,17 @@ class ComfortValueSensor(ThermostatEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.TEMPERATURE
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_state_class = SensorStateClass.MEASUREMENT
+
+    @property
+    def available(self) -> bool:
+        """Calculated from two sensors: while one of them is gone there is nothing to calculate.
+
+        The thermostat itself stays available without its sensor, it still has to close for an open
+        window, hold a lock and guard against frost.
+        """
+        conf = self.climate.conf
+        states = [self.hass.states.get(conf[key]) for key in (CONF_SENSOR, CONF_HUMIDITY)]
+        return all(state is not None and state.state != STATE_UNAVAILABLE for state in states)
 
     @property
     def native_value(self) -> float | None:

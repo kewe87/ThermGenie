@@ -47,7 +47,7 @@ class Runtime:
     optimizer: Optimizer
     listeners: list[Callable[[], None]] = field(default_factory=list)
     climate: "ThermGenieClimate | None" = None
-    live_options: dict[str, Any] | None = None  # options the running thermostat has taken over itself
+    live_changes: int = 0  # updates of the settings the running thermostat has taken over itself, still to be announced
     unique_ids: set[str] = field(default_factory=set)
     model: RoomModel = field(default_factory=RoomModel)  # what the valve control learned about the room
     feel: FeelLearner = field(default_factory=FeelLearner)  # what feels right, for Thermal Wellbeing
@@ -71,9 +71,13 @@ class Runtime:
     async def async_change(self, hass: HomeAssistant, entry: "ThermGenieConfigEntry", changes: dict[str, Any], reload: bool = False) -> None:
         """Save settings. The regulators keep what they know unless the change needs a new setup."""
         options = {**entry.options, **changes}
+        # Every update that changes the entry is announced once. Counted, not compared: the options were
+        # compared before, and an update that left them alone (other devices in the data) was taken for
+        # one already applied, the thermostat went on with the old devices.
         if not reload:
-            self.live_options = options
-        hass.config_entries.async_update_entry(entry, options=options)
+            self.live_changes += 1  # before the update: the entry may announce it while it is still being saved
+        if not hass.config_entries.async_update_entry(entry, options=options) and not reload:
+            self.live_changes -= 1  # nothing changed, so nothing is announced
         if not reload and self.climate is not None:
             await self.climate.async_settings_changed()
 
@@ -165,8 +169,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ThermGenieConfigEntry) 
 
 
 async def _async_reload(hass: HomeAssistant, entry: ThermGenieConfigEntry) -> None:
-    """Apply changed options, unless the thermostat has already taken them over."""
-    if dict(entry.options) == entry.runtime_data.live_options:
+    """Apply changed settings, unless the thermostat has already taken them over."""
+    runtime = entry.runtime_data
+    if runtime.live_changes:
+        runtime.live_changes -= 1
         return
     await hass.config_entries.async_reload(entry.entry_id)
 

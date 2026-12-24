@@ -12,14 +12,22 @@ rules:
     status: exempt
     comment: No requirements.
   docs-actions: done
+  docs-conditions:
+    status: exempt
+    comment: The integration provides no conditions.
   docs-high-level-description: done
   docs-installation-instructions: done
   docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: The integration provides no triggers.
   entity-event-setup: done
   entity-unique-id: done
   has-entity-name: done
   runtime-data: done
-  test-before-configure: done
+  test-before-configure:
+    status: exempt
+    comment: A helper on top of other entities, there is no connection to test. The flow checks that what was chosen can work together.
   test-before-setup:
     status: exempt
     comment: A helper on top of other entities. A missing sensor is shown as a failure on the thermostat, setup must not fail because of it.
@@ -31,8 +39,8 @@ rules:
   docs-configuration-parameters: done
   docs-installation-parameters: done
   entity-unavailable:
-    status: exempt
-    comment: The thermostat stays usable when a sensor fails, it keeps the devices safe and reports the failure as an attribute and a binary sensor.
+    status: done
+    comment: The sensors calculated from the room sensors become unavailable with them. The thermostat itself stays available by design, without its sensor it still closes for an open window, holds a lock, guards against frost and reports the failure as a repair issue and a binary sensor.
   integration-owner: done
   log-when-unavailable: done
   parallel-updates: done
@@ -66,9 +74,7 @@ rules:
   entity-translations: done
   exception-translations: done
   icon-translations: done
-  reconfiguration-flow:
-    status: exempt
-    comment: Every setting can be changed in the options.
+  reconfiguration-flow: done
   repair-issues: done
   stale-devices:
     status: exempt

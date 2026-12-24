@@ -22,6 +22,24 @@
           "window_sensor": "Optional. With an open window heating falls to frost protection and the air conditioner stops."
         }
       },
+      "reconfigure": {
+        "title": "Room and devices",
+        "description": "Other devices for this room: room sensor, radiators, air conditioner and window. The thermostat keeps its name, its entities and what it has learned.",
+        "data": {
+          "temperature_sensor": "Room sensor",
+          "humidity_sensor": "Humidity",
+          "heaters": "Heaters",
+          "cooler": "Air conditioner",
+          "window_sensor": "Window sensor"
+        },
+        "data_description": {
+          "temperature_sensor": "The sensor whose value counts in the room, for example at the couch.",
+          "humidity_sensor": "Optional. ThermGenie then calculates dew point, humidex and comfort temperature itself.",
+          "heaters": "One thermostat can lead several radiators of a room.",
+          "cooler": "Optional. Heating and cooling never run together.",
+          "window_sensor": "Optional. With an open window heating falls to frost protection and the air conditioner stops."
+        }
+      },
       "offsets": {
         "title": "Offset and brake per radiator",
         "description": "Radiators in this thermostat:\n{devices}\n\nThe offset shifts the setpoint, the brake acts on the approach to the target. A large radiator with a lot of afterheat needs a stronger brake.",

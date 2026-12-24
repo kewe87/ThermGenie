@@ -224,3 +224,25 @@ async def test_a_restart_in_the_middle_of_a_warm_up_goes_on_with_the_largest_ope
     assert hass.states.get(ENTITY).state == "heat"
     assert radio.numbers(OPEN_WZ)[-1] == 30.0
     assert radio.numbers(CLOSE_WZ)[-1] == 70.0
+
+
+async def test_the_calculated_sensors_are_gone_while_a_sensor_they_are_calculated_from_is_gone(hass, radio):
+    devices(hass)
+    hass.states.async_set(HUMIDITY, "55")
+    await setup(hass, humidity_sensor=HUMIDITY)
+    assert float(hass.states.get("sensor.wohnbereich_dew_point").state) > 0
+    hass.states.async_set(HUMIDITY, "unavailable")
+    await hass.async_block_till_done()
+    for name in ("dew_point", "humidex", "comfort_temperature"):
+        assert hass.states.get(f"sensor.wohnbereich_{name}").state == "unavailable"
+    assert hass.states.get(ENTITY).state == "off"  # the thermostat itself stays usable
+    hass.states.async_set(HUMIDITY, "unknown")  # there, but without a value yet
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.wohnbereich_dew_point").state == "unknown"
+    hass.states.async_set(HUMIDITY, "55")
+    hass.states.async_set(SENSOR, "unavailable")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.wohnbereich_dew_point").state == "unavailable"
+    hass.states.async_set(SENSOR, "21.0")
+    await hass.async_block_till_done()
+    assert float(hass.states.get("sensor.wohnbereich_dew_point").state) > 0

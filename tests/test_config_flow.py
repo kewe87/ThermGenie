@@ -8,7 +8,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.thermgenie.const import DOMAIN
 
-from .test_climate import AC, KU, SENSOR, WZ, _ai_flow, _page, devices, radio, setup  # noqa: F401
+from .test_climate import AC, ENTITY, KU, SENSOR, WZ, _ai_flow, _page, devices, radio, setup  # noqa: F401
 
 
 async def _user(hass, **fields):
@@ -108,3 +108,96 @@ async def test_actions_exist_before_any_thermostat(hass):
 
     assert await async_setup_component(hass, DOMAIN, {})
     assert set(hass.services.async_services_for_domain(DOMAIN)) == {"reset_learning", "set_routine", "feel", "set_wellbeing", "explain_feeling"}
+
+
+async def test_reconfigure_changes_the_devices_and_keeps_the_thermostat(hass, radio):
+    # Another room sensor or radiator must not need the room to be deleted: its entities, its history
+    # and what it has learned stay
+    devices(hass)
+    hass.states.async_set("sensor.regal", "20.0")
+    entry = await setup(hass)
+    registry = er.async_get(hass)
+    before = registry.async_get(ENTITY)
+    entry.runtime_data.model.trim = 7.5
+    flow = await entry.start_reconfigure_flow(hass)
+    assert flow["type"] is FlowResultType.FORM and flow["step_id"] == "reconfigure"
+    suggested = {key.schema: key.description["suggested_value"] for key in flow["data_schema"].schema if key.description}
+    assert suggested["temperature_sensor"] == SENSOR and suggested["heaters"] == [WZ, KU]  # filled with what is set
+
+    bad = await hass.config_entries.flow.async_configure(flow["flow_id"], {"temperature_sensor": "sensor.regal"})
+    assert bad["type"] is FlowResultType.FORM and bad["errors"] == {"base": "no_device"}
+    done = await hass.config_entries.flow.async_configure(flow["flow_id"], {"temperature_sensor": "sensor.regal", "heaters": [KU]})
+    assert done["type"] is FlowResultType.ABORT and done["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+
+    climate = entry.runtime_data.climate
+    assert climate.conf["temperature_sensor"] == "sensor.regal"
+    assert climate.conf["heaters"] == [KU]
+    assert climate.conf.get("cooler") is None and climate.conf.get("window_sensor") is None  # emptied, and gone from below too
+    assert "cooler" not in entry.data and "window_sensor" not in entry.data
+    assert [device.entity_id for device in climate.devices] == [KU]
+    assert hass.states.get(ENTITY).attributes["current_temperature"] == 20.0
+    assert registry.async_get(ENTITY).id == before.id  # the same thermostat
+    assert entry.runtime_data.model.trim == 7.5  # and what it had learned
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+async def test_reconfigure_asks_for_the_offsets_of_several_radiators(hass, radio):
+    devices(hass)
+    entry = await setup(hass, heaters=[KU], offsets={})
+    flow = await entry.start_reconfigure_flow(hass)
+    page = await hass.config_entries.flow.async_configure(flow["flow_id"], {"temperature_sensor": SENSOR, "heaters": [WZ, KU], "cooler": AC})
+    assert page["type"] is FlowResultType.FORM and page["step_id"] == "offsets"
+    done = await hass.config_entries.flow.async_configure(flow["flow_id"], {"offset_1": -1.0, "kd_1": 0.5, "offset_2": 0.0, "kd_2": 0.0})
+    assert done["type"] is FlowResultType.ABORT and done["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    climate = entry.runtime_data.climate
+    assert [(device.entity_id, device.offset) for device in climate.devices if device.role == "heat"] == [(WZ, -1.0), (KU, 0.0)]
+    assert climate.conf["kd_heaters"] == {WZ: 0.5, KU: 0.0}
+
+
+async def test_reconfigure_refuses_a_cooler_that_is_a_heater_and_goes_on(hass, radio):
+    devices(hass)
+    entry = await setup(hass)
+    flow = await entry.start_reconfigure_flow(hass)
+    bad = await hass.config_entries.flow.async_configure(flow["flow_id"], {"temperature_sensor": SENSOR, "heaters": [WZ, AC], "cooler": AC})
+    assert bad["errors"] == {"base": "cooler_is_heater"}
+    done = await hass.config_entries.flow.async_configure(flow["flow_id"], {"temperature_sensor": SENSOR, "heaters": [WZ], "cooler": AC})
+    assert done["type"] is FlowResultType.ABORT
+    await hass.async_block_till_done()
+    assert entry.runtime_data.climate.conf["heaters"] == [WZ]
+
+
+async def test_a_change_of_the_data_sets_the_thermostat_up_again_also_after_a_setting_changed_live(hass, radio):
+    # A setting changed on the device page is taken over without a new setup. That was told by comparing
+    # the options: an update that left them alone, other devices in the data, counted as taken over too.
+    devices(hass)
+    hass.states.async_set("sensor.regal", "20.0")
+    entry = await setup(hass)
+    climate = entry.runtime_data.climate
+    await entry.runtime_data.async_change(hass, entry, {"heat_comfort": 22.5})
+    await hass.async_block_till_done()
+    assert entry.runtime_data.climate is climate  # taken over while running
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "temperature_sensor": "sensor.regal"})
+    await hass.async_block_till_done()
+    assert entry.runtime_data.climate is not climate
+    assert entry.runtime_data.climate.conf["temperature_sensor"] == "sensor.regal"
+    assert entry.runtime_data.climate.conf["heat_comfort"] == 22.5
+
+
+async def test_two_settings_changed_in_a_row_need_no_new_setup_and_the_settings_menu_still_does(hass, radio):
+    devices(hass)
+    entry = await setup(hass)
+    climate = entry.runtime_data.climate
+    await entry.runtime_data.async_change(hass, entry, {"heat_comfort": 22.5})
+    await entry.runtime_data.async_change(hass, entry, {"heat_eco": 18.5})
+    await entry.runtime_data.async_change(hass, entry, {"heat_eco": 18.5})  # nothing new: nothing is announced
+    await hass.async_block_till_done()
+    assert entry.runtime_data.climate is climate and entry.runtime_data.live_changes == 0
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    await _page(hass, flow, "outdoor")
+    await hass.config_entries.options.async_configure(flow["flow_id"], {"outdoor_off_above": 21, "outdoor_on_below": 17})
+    await _page(hass, flow, "save")
+    await hass.async_block_till_done()
+    assert entry.runtime_data.climate is not climate
+    assert entry.runtime_data.climate.conf["outdoor_off_above"] == 21

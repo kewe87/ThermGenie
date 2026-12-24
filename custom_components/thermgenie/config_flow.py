@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry, ConfigEntryBaseFlow, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import SOURCE_RECONFIGURE, ConfigEntry, ConfigEntryBaseFlow, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import section
 from homeassistant.exceptions import HomeAssistantError
@@ -518,7 +518,26 @@ class ThermGenieConfigFlow(_Steps, ConfigFlow, domain=DOMAIN):
                 return await self.async_step_offsets()
         return self.async_show_form(step_id="user", data_schema=self._devices_schema(True), errors=errors)
 
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Other devices for a room that is set up: its sensor, radiators, air conditioner and window."""
+        entry = self._get_reconfigure_entry()
+        if not self.values:
+            self.values = {**entry.data, **entry.options}
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = self._devices_errors(user_input)
+            if not errors:
+                self._take(user_input, CONF_HEATERS, CONF_COOLER, CONF_WINDOW, CONF_HUMIDITY)
+                return await self.async_step_offsets()
+        return self.async_show_form(step_id="reconfigure", data_schema=self._devices_schema(False), errors=errors)
+
     async def _after(self, step: str) -> ConfigFlowResult:
+        if self.source == SOURCE_RECONFIGURE:
+            # Saved like the settings do: what was emptied leaves the data of the setup wizard as well.
+            # The entry sets the thermostat up again by itself once it has changed.
+            entry = self._get_reconfigure_entry()
+            kept = {key: value for key, value in entry.data.items() if key in self.values}
+            return self.async_update_and_abort(entry, data=kept, options=self.values)
         if step == "offsets":
             return await self.async_step_outdoor()
         if step == "outdoor":

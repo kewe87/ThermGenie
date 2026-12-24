@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from math import isfinite
+from unittest.mock import patch
 
 from homeassistant.core import State
 from pytest_homeassistant_custom_component.common import async_fire_time_changed, mock_restore_cache
@@ -264,6 +265,58 @@ async def test_a_radiator_that_is_not_there_yet_after_a_start_does_not_get_its_v
     assert hass.states.get(ENTITY).state == "heat"
     assert 100.0 not in radio.numbers(OPEN_WZ)
     # once it is there it follows the plan of the room like the other one
+    hass.states.async_set(WZ, "heat", {"hvac_modes": ["off", "heat"], "min_temp": 4.5, "max_temp": 30.5})
+    await hass.async_block_till_done()
+    assert 100.0 not in radio.numbers(OPEN_WZ)
+    assert hass.states.get(ENTITY).attributes["faults"] == []
+
+
+async def test_a_radiator_that_never_shows_up_after_a_start_is_handed_to_the_device_once_the_wait_is_over(hass, radio, freezer):
+    # The valve is only left alone while the radiator can still be on its way, as long as a room sensor is
+    # awaited. A radiator that stays away for good gets what it got before: its valve is handed to the
+    # device within the largest opening, so a device that still works on its own can heat.
+    devices(hass)
+    hass.states.async_set(WZ, "unavailable")
+    hass.states.async_set(OPEN_WZ, "0")
+    hass.states.async_set(CLOSE_WZ, "100")
+    mock_restore_cache(hass, [State(ENTITY, "heat", {"profiles": {"heat": {"target": 21.0, "preset": "none"}}, "profile": "heat"})])
+    await setup(hass, valve_control={WZ: OPEN_WZ})
+    freezer.tick(timedelta(minutes=14))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert radio.numbers(OPEN_WZ) == []
+    freezer.tick(timedelta(minutes=7))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert radio.numbers(OPEN_WZ)[-1] == 100.0
+
+
+async def test_the_start_of_24_december_in_the_order_it_was_recorded_leaves_the_valve_alone(hass, radio):
+    # 17:27:33 the thermostat is set up, radiator and valve still unknown. 17:28:32.727 the room sensor is
+    # back and starts a round, .862 the closing degree and .863 the opening degree arrive, .864 the radiator,
+    # .957 the round is through. A change of the opening degree starts no round of its own: the round of
+    # the room sensor had found the radiator missing and, a command to the other radiator later, its
+    # opening degree there. 17:28:34 the valve stood at 100 %, 17:28:36 at 0 again.
+    from custom_components.thermgenie.climate import ThermGenieClimate
+
+    devices(hass)
+    for entity in (WZ, OPEN_WZ, CLOSE_WZ, SENSOR):
+        hass.states.async_set(entity, "unknown")
+    mock_restore_cache(hass, [State(ENTITY, "heat", {"profiles": {"heat": {"target": 21.0, "preset": "none"}}, "profile": "heat"})])
+    await setup(hass, valve_control={WZ: OPEN_WZ})
+    assert radio.numbers(OPEN_WZ) == []
+    send = ThermGenieClimate._async_call
+
+    async def valve_reports_meanwhile(self, service, device, data):
+        hass.states.async_set(CLOSE_WZ, "100")
+        hass.states.async_set(OPEN_WZ, "0")
+        await send(self, service, device, data)
+
+    with patch.object(ThermGenieClimate, "_async_call", valve_reports_meanwhile):
+        hass.states.async_set(SENSOR, "21.0")
+        await hass.async_block_till_done()
+    assert radio.setpoints(KU) == [21.0]  # the round was under way when the valve reported
+    assert radio.numbers(OPEN_WZ) == []
     hass.states.async_set(WZ, "heat", {"hvac_modes": ["off", "heat"], "min_temp": 4.5, "max_temp": 30.5})
     await hass.async_block_till_done()
     assert 100.0 not in radio.numbers(OPEN_WZ)

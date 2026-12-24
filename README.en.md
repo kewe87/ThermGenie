@@ -228,6 +228,10 @@ automations. Changes take effect immediately, and the controller keeps its state
 Entity assignments are managed under *Configure*. The heating lock is a switch among the settings of the device. Like
 all settings it is not exposed to voice assistants by itself.
 
+A new room sensor or a replaced radiator thermostat do not need a new thermostat: *Reconfigure* on the entry of the
+room swaps the room sensor, heaters, air conditioner and window contact, the thermostat keeps its entities, the history
+and everything it has learned.
+
 ## Installation
 
 1. Under *Settings → Marketplace*, search for **ThermGenie**, install it and restart Home Assistant.

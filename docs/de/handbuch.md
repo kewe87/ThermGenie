@@ -73,6 +73,16 @@ Es gibt zwei Orte:
 Einige Werte sind auf der Geräteseite zunächst deaktiviert, etwa kp und ki. Sie lassen sich dort einzeln aktivieren.
 In einem Raum mit Heizsperre sind Heizwerte ausgeblendet, weil sie dort nichts bewirken.
 
+### Geräte eines Raums tauschen
+
+Ein neuer Raumfühler, ein getauschtes Heizkörperthermostat oder ein anderer Fensterkontakt brauchen kein neues
+Thermostat. Unter *Einstellungen → Geräte & Dienste → ThermGenie* öffnen Sie am Eintrag des Raums das Menü (⋮) und
+wählen *Neu konfigurieren*. Dort stehen Raumfühler, Luftfeuchte, Heizgeräte, Klimaanlage und Fensterkontakt, bei
+mehreren Heizgeräten folgt die Seite mit Versatz und Bremse. Nach dem Speichern startet das Thermostat neu. Es behält
+seinen Namen, seine Entitäten, den Verlauf und alles Gelernte. Dieselbe Seite gibt es weiterhin unter *Konfigurieren →
+Raum und Geräte*. Wird ein Heizgerät aus dem Raum genommen, gehen sein Ventilsensor und seine Ventilöffnung der
+Direktsteuerung mit.
+
 ### Einrichtung mit KI
 
 Ist ein KI-Dienst (`ai_task`) eingerichtet, bietet das Menü *Per KI einrichten*. Die KI schlägt Geräte, Fühler und
@@ -272,6 +282,10 @@ noch kein Ausfall: Bis zu 15 Minuten plant ThermGenie mit dem letzten Wert weite
 Ventilsteuerung bleiben im Sollwert-Betrieb, beide Arten lassen sich in einem Raum mischen. Eingerichtet wird es unter
 *Einstellungen → Direktsteuerung*, die Ventil-Entitäten werden am Gerät erkannt.
 
+Zum Öffnungsgrad gehört beim TRVZB ein Schließgrad. ThermGenie findet ihn über den Namen: Endet die Entität des
+Öffnungsgrads auf `valve_opening_degree`, wird `valve_closing_degree` desselben Geräts mitgesetzt. Trägt der Öffnungsgrad
+einen eigenen Namen, wird nur er gesetzt, und der Schließgrad bleibt, wie er am Gerät steht.
+
 Nimmt das Thermostat eine Raumtemperatur von außen an (beim TRVZB *Externe Temperatur*), bekommt es zusätzlich ein
 Sicherheitsnetz für den Fall, dass Home Assistant ausfällt: ThermGenie schickt ihm die Raumtemperatur, bei einer
 Änderung ab 0,3 °C und sonst einmal pro Stunde, und stellt seinen Sollwert 2 °C über das Ziel. Im Alltag führt
@@ -413,7 +427,9 @@ die Endzeit an. Sie gilt auch über einen Neustart von Home Assistant hinweg.
 | Fenster offen, nach Verzögerung (Standard 120 s) | Frostschutz-Wert | Aus |
 | Fenster zu, nach Verzögerung (Standard 30 s) | Regeln wie zuvor | Regeln wie zuvor |
 
-Kurzes Öffnen löst also nichts aus. Mehrere Kontakte fassen Sie vorab in einer Gruppe zusammen.
+Kurzes Öffnen löst also nichts aus. Mehrere Kontakte fassen Sie vorab in einer Gruppe zusammen. Ändert ein Kontakt nur
+ein Attribut (Signalstärke, Batterie, Gültigkeit des Werts), ohne dass sich das Fenster bewegt, läuft die Verzögerung
+weiter und beginnt nicht von vorn.
 
 Ist der Kontakt kurz nicht erreichbar, etwa beim Neustart von Zigbee2MQTT oder Home Assistant, gilt sein letzter Stand
 weiter: Ein offenes Fenster bleibt offen. Fehlt er länger als 30 Minuten, zählt das Fenster als geschlossen, damit ein
@@ -562,10 +578,12 @@ Sie die Grenze oder die Wartezeit. In einem Raum mit Heizsperre löst ein offene
 | Ausfall | Verhalten |
 | --- | --- |
 | **Raumfühler** fehlt kurz (bis 15 Minuten, etwa beim Neustart von Zigbee2MQTT) | Es wird mit dem letzten Wert weitergeregelt. Fehlt er direkt nach dem Start von Home Assistant noch, bleiben die Geräte so lange unverändert. Sobald er meldet, wird sofort geregelt. |
-| **Raumfühler** meldet nichts mehr | Die Geräte erhalten den Sollwert und regeln selbst, direkt gesteuerte Ventile höchstens bis zur *Größten Ventilöffnung*. Binärsensor *Raumfühler ausgefallen*. |
+| **Raumfühler** meldet nichts mehr | Die Geräte erhalten den Sollwert und regeln selbst, direkt gesteuerte Ventile höchstens bis zur *Größten Ventilöffnung*. Binärsensor *Raumfühler ausgefallen*. Der Fühler wird in jedem Regeltakt geprüft, auch wenn das Thermostat aus ist, das Fenster offen steht oder ein warmer Tag die Heizung sperrt: In einem Raum mit Heizsperre sieht ohne ihn niemand den Frost. |
+| **Raumfühler** oder ein anderer Fühler meldet keine Zahl (`nan`, `inf`, Text) | Der Wert zählt als fehlend, wie *nicht verfügbar*. |
 | **Interner Fehler** in einem Schritt der Regelung | Nur dieser Schritt fällt aus, alle anderen und alle übrigen Geräte laufen weiter. Störung *Interner Fehler*, Einzelheiten im Home-Assistant-Protokoll. Bitte melden. |
 | **Fensterkontakt** nicht erreichbar | Bis 30 Minuten gilt sein letzter Stand, danach zählt das Fenster als geschlossen. Störung *Fensterkontakt nicht erreichbar*, bis er wieder meldet. |
-| **Feuchtefühler** meldet 12 Stunden nichts | Der Wert wird nicht mehr verwendet. Geregelt wird nach der Temperatur, Humidex und gefühlte Temperatur entfallen. |
+| **Feuchtefühler** meldet 12 Stunden nichts oder einen Wert außerhalb von 0 bis 100 % | Der Wert wird nicht mehr verwendet. Geregelt wird nach der Temperatur, Humidex und gefühlte Temperatur entfallen. |
+| **Feuchtefühler** oder Raumfühler ist *nicht verfügbar* | Die Sensoren Humidex, Taupunkt und Gefühlte Temperatur sind ebenfalls *nicht verfügbar*. Das Thermostat selbst bleibt bedienbar. |
 | **Außenfühler** meldet 12 Stunden nichts | Eine Warme-Tage-Sperre wird aufgehoben, bis er wieder meldet. |
 | **Ein Gerät** ist nicht erreichbar | Die übrigen laufen weiter. Kommt es zurück, wird es sofort angeglichen. |
 | **Befehl** schlägt fehl | Er wird im nächsten Regeltakt wiederholt. |
@@ -576,7 +594,7 @@ Jede Störung (Raumfühler ausgefallen, Fensterkontakt nicht erreichbar, Gerät 
 
 *Heizkörper wird nicht warm* (Ventilsteuerung): Das Ventil steht seit einer Stunde mindestens halb offen, der Raum liegt mindestens 0,3 K unter dem Ziel und ist seit seinem tiefsten Stand eine Stunde lang nicht um 0,1 K gestiegen. Kühlt der Raum trotz offenem Ventil immer weiter aus, kommt die Warnung nach zwei Stunden. Ist das Ventil selbst nicht erreichbar, plant die Ventilsteuerung so lange nicht weiter. Meist ist der Vorlauf kalt (Heizung aus, Störung am Kessel) oder das Ventil klemmt. Unabhängig davon korrigiert die Ventilsteuerung schnell, wenn ein kalter Raum trotz geöffnetem Ventil nicht wärmer wird: Bei kleiner Öffnung gibt ein Ventil oft viel weniger Wärme, als das Modell erwartet. Das gilt auch, solange das Modell den Raum noch lernt und der einfache Regler fährt: Liegt der Raum mehr als 0,3 K unter dem Ziel und steigt nicht, öffnet das Ventil um bis zu 20 Prozentpunkte je Kelvin und Stunde weiter, auch bei begrenzter größter Ventilöffnung. Die Wartezeit dafür beginnt nur neu, wenn das Ventil weiter öffnet; verschiebt die Planung es um eine Stufe oder schließt sie es etwas, wartet ein kalter Raum nicht erneut.
 
-*Größte Ventilöffnung* (Direktsteuerung, Standard 100 %): Für einen Heizkörper, der für seinen Raum sehr stark ist, etwa ein großer Heizkörper in einem kleinen Schlafzimmer. Der einfache Regler arbeitet dann nur im kleineren Bereich (bei 30 % wird aus „halb auf“ 15 %), und auch der gelernte Plan öffnet nie weiter. So kommt die Wärme in kleinen Schüben, und der Raum schießt nicht über, wenn der Fühler eine Änderung erst spät meldet. Die Warnung *Heizkörper wird nicht warm* richtet sich nach diesem Bereich.
+*Größte Ventilöffnung* (Direktsteuerung, Standard 100 %): Für einen Heizkörper, der für seinen Raum sehr stark ist, etwa ein großer Heizkörper in einem kleinen Schlafzimmer. Der einfache Regler arbeitet dann nur im kleineren Bereich (bei 30 % wird aus „halb auf“ 15 %), und auch der gelernte Plan öffnet nie weiter. Das Aufheizen eines kalten Raums öffnet genau bis zu diesem Wert, auch direkt nach einem Neustart und solange der einfache Regler regelt. So kommt die Wärme in kleinen Schüben, und der Raum schießt nicht über, wenn der Fühler eine Änderung erst spät meldet. Die Warnung *Heizkörper wird nicht warm* richtet sich nach diesem Bereich.
 | **Home Assistant** startet neu | Betriebsart, Profile, I-Anteil und abgeschaltete Automatiken bleiben erhalten. Eine laufende Messphase der Optimierung geht verloren. |
 
 ## 8. Entitäten und Dienste
@@ -588,7 +606,7 @@ die Brücke und der Assistent.
 
 | Entität | Inhalt | Voraussetzung |
 | --- | --- | --- |
-| Humidex, Taupunkt, Gefühlte Temperatur | Rechenwerte | Feuchtefühler |
+| Humidex, Taupunkt, Gefühlte Temperatur | Rechenwerte. *Nicht verfügbar*, solange der Raumfühler oder der Feuchtefühler es ist | Feuchtefühler |
 
 ### Diagnose
 

@@ -233,6 +233,10 @@ Automationen verwenden. Änderungen wirken sofort, der Regler behält dabei sein
 Die Zuordnung der Entitäten wird unter *Konfigurieren* vorgenommen. Die Heizsperre ist ein Schalter unter den
 Einstellungen des Geräts. Wie alle Einstellungen wird er Sprachassistenten nicht von selbst freigegeben.
 
+Ein neuer Raumfühler oder ein getauschtes Heizkörperthermostat brauchen kein neues Thermostat: *Neu konfigurieren* am
+Eintrag des Raums tauscht Raumfühler, Heizgeräte, Klimaanlage und Fensterkontakt, das Thermostat behält seine Entitäten,
+den Verlauf und alles Gelernte.
+
 ## Installation
 
 1. Suchen Sie unter *Einstellungen → Marketplace* nach **ThermGenie**, installieren Sie es und starten Sie Home Assistant neu.

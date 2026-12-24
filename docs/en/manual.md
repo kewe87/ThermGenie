@@ -73,6 +73,15 @@ There are two places:
 Some values start disabled on the device page, such as kp and ki. They can be enabled there one by one. In a room with a heating
 lock, heating values are hidden because they have no effect there.
 
+### Swapping the devices of a room
+
+A new room sensor, a replaced radiator thermostat or another window contact do not need a new thermostat. Under
+*Settings → Devices & services → ThermGenie*, open the menu (⋮) of the room's entry and choose *Reconfigure*. It holds
+the room sensor, humidity, heaters, air conditioner and window contact, with several heaters the page with offset and
+brake follows. After saving, the thermostat restarts. It keeps its name, its entities, the history and everything it
+has learned. The same page is still found under *Configure → Room and devices*. A heater taken out of the room takes its
+valve sensor and its valve opening of the direct drive along.
+
 ### Setup with AI
 
 With an AI service (`ai_task`) set up, the menu offers *Set up with AI*. The AI suggests devices, sensors and temperatures, you
@@ -272,6 +281,10 @@ not a failure yet: for up to 15 minutes ThermGenie goes on planning with the las
 mode, and both kinds can be mixed in one room. It is set up under *Settings → Direct drive*, the valve entities are
 found on the device.
 
+On the TRVZB a closing degree belongs to the opening degree. ThermGenie finds it by its name: if the entity of the
+opening degree ends in `valve_opening_degree`, the `valve_closing_degree` of the same device is set along with it. If the
+opening degree has a name of its own, only it is set and the closing degree stays as it is on the device.
+
 If the thermostat takes a room temperature from outside (on the TRVZB *External temperature*), it also gets a safety
 net for the case Home Assistant stops: ThermGenie sends it the room temperature, on a change of 0.3 °C or more and else
 once an hour, and sets its setpoint 2 °C above the target. Day to day ThermGenie drives the valve, the thermostat only
@@ -409,7 +422,9 @@ time. It also holds across a restart of Home Assistant.
 | Window open, after a delay (default 120 s) | Frost protection value | Off |
 | Window closed, after a delay (default 30 s) | Regulates as before | Regulates as before |
 
-A brief opening therefore triggers nothing. Combine several contacts in a group beforehand.
+A brief opening therefore triggers nothing. Combine several contacts in a group beforehand. A contact that only
+changes an attribute (signal strength, battery, how sure the value is) while the window stays where it is does not
+start the delay again.
 
 If the contact cannot be reached for a moment, for example while Zigbee2MQTT or Home Assistant restarts, its last state
 stays: an open window stays open. If it is away for more than 30 minutes, the window counts as closed, so that a contact
@@ -555,10 +570,12 @@ the limit or the waiting time. In a room with a heating lock, an open valve trig
 | Failure | Behavior |
 | --- | --- |
 | **Room sensor** is missing for a moment (up to 15 minutes, for example while Zigbee2MQTT restarts) | Regulation goes on with the last value. If it is still missing right after Home Assistant started, the devices are left as they are. As soon as it reports, the room is regulated at once. |
-| **Room sensor** goes silent | The devices receive the target and regulate themselves, directly driven valves at most up to the *Largest valve opening*. Binary sensor *Room sensor failed*. |
+| **Room sensor** goes silent | The devices receive the target and regulate themselves, directly driven valves at most up to the *Largest valve opening*. Binary sensor *Room sensor failed*. The sensor is checked every cycle, also while the thermostat is off, the window is open or a warm day blocks the heating: in a room with a heating lock nobody sees the frost without it. |
+| **Room sensor** or another sensor reports no number (`nan`, `inf`, text) | The value counts as missing, like *unavailable*. |
 | **Internal error** in one step of the regulation | Only that step is skipped, all others and all other devices keep running. Fault *Internal error*, details in the Home Assistant log. Please report it. |
 | **Window contact** not reachable | For up to 30 minutes its last state stays, after that the window counts as closed. Fault *Window contact not reachable* until it reports again. |
-| **Humidity sensor** silent for 12 hours | The value is not used any more. The room is regulated on temperature, humidex and felt temperature are dropped. |
+| **Humidity sensor** silent for 12 hours, or a value outside 0 to 100 % | The value is not used any more. The room is regulated on temperature, humidex and felt temperature are dropped. |
+| **Humidity sensor** or room sensor is *unavailable* | The sensors Humidex, Dew point and Comfort temperature are *unavailable* as well. The thermostat itself stays usable. |
 | **Outdoor sensor** silent for 12 hours | A warm-day block is lifted until it reports again. |
 | **One device** cannot be reached | The others keep running. When it returns, it is brought in line at once. |
 | **A command** fails | It is repeated in the next cycle. |
@@ -569,7 +586,7 @@ Every fault (room sensor failed, window contact not reachable, device not reacha
 
 *Radiator does not get warm* (valve control): the valve has stood at least half open for an hour, the room is at least 0.3 K below the target and has not risen by 0.1 K in the hour since its lowest point. A room that keeps cooling although the valve is open raises the warning after two hours. While the valve itself cannot be reached, valve control stops planning. Mostly the flow is cold (heating off, boiler fault) or the valve is stuck. Apart from that, valve control corrects quickly when a cold room does not warm although the valve is open: at a small opening a valve often gives far less heat than the model expects. This also holds while the model still learns the room and the simple regulator drives: a room more than 0.3 K below the target that does not rise opens further by up to 20 percentage points per kelvin and hour, also with a limited largest opening. The wait for it only starts again when the valve opens further; a plan that shifts it by a step or closes it a little does not make a cold room wait once more.
 
-*Largest valve opening* (direct drive, default 100 %): for a radiator that is very strong for its room, such as a big radiator in a small bedroom. The simple regulator then works within the smaller range only (at 30 %, "half open" becomes 15 %), and the learned plan never opens further either. Heat comes in small bursts, and the room does not overshoot when the sensor reports a change late. The warning *Radiator does not get warm* follows this range.
+*Largest valve opening* (direct drive, default 100 %): for a radiator that is very strong for its room, such as a big radiator in a small bedroom. The simple regulator then works within the smaller range only (at 30 %, "half open" becomes 15 %), and the learned plan never opens further either. Warming up a cold room opens exactly up to this value, also right after a restart and while the simple regulator is in charge. Heat comes in small bursts, and the room does not overshoot when the sensor reports a change late. The warning *Radiator does not get warm* follows this range.
 | **Home Assistant** restarts | Mode, presets, I part and routines switched off stay. A running measurement of the optimization is lost. |
 
 ## 8. Entities and services
@@ -581,7 +598,7 @@ assistant.
 
 | Entity | Content | Requirement |
 | --- | --- | --- |
-| Humidex, Dew point, Comfort temperature | Calculated values | Humidity sensor |
+| Humidex, Dew point, Comfort temperature | Calculated values. *Unavailable* while the room sensor or the humidity sensor is | Humidity sensor |
 
 ### Diagnostic
 

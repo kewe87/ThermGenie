@@ -178,6 +178,7 @@ class Device:
     valve: float | None = None  # valve control: wanted opening, None hands the valve back to the device
     regulated: bool = False  # valve control: the room plan decides the opening
     kept: bool = False  # nothing is known about the room yet: setpoint and valve stay as they are
+    judged: bool = False  # the device was there at least once since the start
     external: str | None = None  # safety net: number entity that takes the room temperature into the device
     sensor_select: str | None = None  # safety net: select entity of the temperature source of the device
     external_sent: float | None = None
@@ -1511,7 +1512,13 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         state = self._device_state(device)
         if state is None:
             device.command = None  # send again as soon as it is back
+            if not device.judged:
+                # Just started and the device has not reported yet, while its valve opening may already be
+                # there: left as it is, like a room sensor that is awaited. Handed to the device instead, the
+                # valve ran to its largest opening and back at nearly every start.
+                device.kept = (now - self._started).total_seconds() <= SENSOR_GAP_SEC
             return
+        device.judged = True
         if device.role == "heat":
             device.regulator.kd = device.kd * factor
         self._resend_lost(device, state, now)

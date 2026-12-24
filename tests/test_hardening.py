@@ -246,3 +246,25 @@ async def test_the_calculated_sensors_are_gone_while_a_sensor_they_are_calculate
     hass.states.async_set(SENSOR, "21.0")
     await hass.async_block_till_done()
     assert float(hass.states.get("sensor.wohnbereich_dew_point").state) > 0
+
+
+async def test_a_radiator_that_is_not_there_yet_after_a_start_does_not_get_its_valve_opened_wide(hass, radio):
+    # After a start the radiators come back one after the other, the valve opening of a radiator a moment
+    # before the radiator itself. A radiator not judged yet counted as "the device decides": its valve got
+    # the largest opening, and the plan closed it again seconds later. Seen at nearly every start, the
+    # motor of the living room valve ran to 100 % and back for nothing (24 Dec 17:28: 0 -> 100 -> 0).
+    devices(hass)
+    hass.states.async_set(WZ, "unavailable")
+    hass.states.async_set(OPEN_WZ, "0")
+    hass.states.async_set(CLOSE_WZ, "100")
+    hass.states.async_set("number.ku_valve_opening_degree", "0")
+    hass.states.async_set("number.ku_valve_closing_degree", "100")
+    mock_restore_cache(hass, [State(ENTITY, "heat", {"profiles": {"heat": {"target": 21.0, "preset": "none"}}, "profile": "heat"})])
+    await setup(hass, valve_control={WZ: OPEN_WZ, KU: "number.ku_valve_opening_degree"})
+    assert hass.states.get(ENTITY).state == "heat"
+    assert 100.0 not in radio.numbers(OPEN_WZ)
+    # once it is there it follows the plan of the room like the other one
+    hass.states.async_set(WZ, "heat", {"hvac_modes": ["off", "heat"], "min_temp": 4.5, "max_temp": 30.5})
+    await hass.async_block_till_done()
+    assert 100.0 not in radio.numbers(OPEN_WZ)
+    assert hass.states.get(ENTITY).attributes["faults"] == []

@@ -74,8 +74,13 @@ class Runtime:
         # Every update that changes the entry is announced once. Counted, not compared: the options were
         # compared before, and an update that left them alone (other devices in the data) was taken for
         # one already applied, the thermostat went on with the old devices.
-        if reload:
+        # While the thermostat is still being set up the entry announces nothing yet. Counted then, the
+        # update stayed "still to be announced" for good and the next change that needs a new setup
+        # was taken for it.
+        if reload or _async_reload not in entry.update_listeners:
             hass.config_entries.async_update_entry(entry, options=options)
+            if not reload and self.climate is not None:
+                await self.climate.async_settings_changed()
             return
         self.live_changes += 1  # before the update: the entry may announce it while it is still being saved
         announced = False

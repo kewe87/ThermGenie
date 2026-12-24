@@ -1,5 +1,7 @@
 """Every branch of the setup wizard and the settings that the climate tests do not walk through."""
 
+from unittest.mock import patch
+
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
@@ -201,3 +203,29 @@ async def test_two_settings_changed_in_a_row_need_no_new_setup_and_the_settings_
     await hass.async_block_till_done()
     assert entry.runtime_data.climate is not climate
     assert entry.runtime_data.climate.conf["outdoor_off_above"] == 21
+
+
+async def test_a_setting_changed_while_the_thermostat_is_still_being_set_up_does_not_swallow_the_next_new_setup(hass, radio):
+    # The entry announces its updates only once the setup is through. A setting changed on the device page
+    # before that (an automation right after a start or a reload) was counted as "still to be announced",
+    # nobody ever announced it, and the next change that needs a new setup was taken for that one: the
+    # thermostat went on with the old devices until the next restart.
+    from custom_components.thermgenie import time as time_platform
+
+    devices(hass)
+    hass.states.async_set("sensor.regal", "20.0")
+    original = time_platform.async_setup_entry
+
+    async def early_change(hass, entry, async_add_entities):
+        await entry.runtime_data.async_change(hass, entry, {"heat_comfort": 22.5})
+        await original(hass, entry, async_add_entities)
+
+    with patch.object(time_platform, "async_setup_entry", early_change):
+        entry = await setup(hass)
+    climate = entry.runtime_data.climate
+    assert climate.conf["heat_comfort"] == 22.5  # taken over while running
+    assert entry.runtime_data.live_changes == 0
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "temperature_sensor": "sensor.regal"})
+    await hass.async_block_till_done()
+    assert entry.runtime_data.climate is not climate
+    assert entry.runtime_data.climate.conf["temperature_sensor"] == "sensor.regal"

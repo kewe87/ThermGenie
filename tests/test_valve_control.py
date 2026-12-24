@@ -1,6 +1,7 @@
 """Tests of the valve control: the room model, the plan and the valve commands."""
 
-from math import exp, isfinite, sin, sqrt, pi
+import itertools
+from math import exp, isfinite, pi, sin, sqrt
 import random
 
 import pytest
@@ -53,7 +54,7 @@ def test_the_room_holds_its_target_without_overshooting():
 
 def test_the_valves_move_rarely():
     _model, _planner, log = simulate(3)
-    moves = sum(1 for before, after in zip(log, log[1:]) if before[4] != after[4] and after[0] > 2 * 86400)
+    moves = sum(1 for before, after in itertools.pairwise(log) if before[4] != after[4] and after[0] > 2 * 86400)
     assert moves < 80
 
 

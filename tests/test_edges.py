@@ -6,14 +6,13 @@ from unittest.mock import AsyncMock, patch
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import ServiceCall, ServiceRegistry, State
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed, mock_restore_cache
+from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_restore_cache
 
 from custom_components.thermgenie import CARD_URL, async_setup, async_unload_entry
-from custom_components.thermgenie.climate import ThermGenieClimate, feeling_for_step
+from custom_components.thermgenie.climate import feeling_for_step
 from custom_components.thermgenie.const import DOMAIN
 from custom_components.thermgenie.valves import ValveWatch, valve_position, waste_heat
 
@@ -177,7 +176,7 @@ async def test_the_room_watch_ends_its_warning_once_the_room_cools_again():
     assert room.logs[-1] == "Der Raum wird nicht mehr wärmer."
 
 
-async def test_a_device_that_is_gone_is_not_expected_to_close(hass, radio, pushes, freezer):  # noqa: F811
+async def test_a_device_that_is_gone_is_not_expected_to_close(hass, radio, pushes, freezer):
     hass.states.async_set(KU, "heat", {"hvac_modes": ["off", "heat"], "min_temp": 5, "max_temp": 30})
     hass.states.async_set(SENSOR, "21.0")
     hass.states.async_set("sensor.ventil", "40")
@@ -513,7 +512,7 @@ async def test_the_air_fan_waits_for_its_second_sensor_and_leaves_the_night_to_t
     assert started == ["turn_on"]
 
 
-async def test_the_heat_guard_keeps_out_of_the_night_and_waits_for_somebody_far_away(hass, radio, freezer, pushes):  # noqa: F811
+async def test_the_heat_guard_keeps_out_of_the_night_and_waits_for_somebody_far_away(hass, radio, freezer, pushes):
     devices(hass)
     freezer.move_to(LOCAL_NOON)
     hass.states.async_set(PERSON, "not_home")
@@ -537,7 +536,7 @@ async def test_the_heat_guard_keeps_out_of_the_night_and_waits_for_somebody_far_
     assert hass.states.get(ENTITY).state == "off" and pushes == []  # switched off: nothing starts
 
 
-async def test_the_heat_guard_tells_when_the_air_conditioner_does_not_start(hass, radio, freezer, pushes):  # noqa: F811
+async def test_the_heat_guard_tells_when_the_air_conditioner_does_not_start(hass, radio, freezer, pushes):
     devices(hass)
     freezer.move_to(LOCAL_NOON)
     hass.states.async_set(PERSON, "not_home")
@@ -552,7 +551,7 @@ async def test_the_heat_guard_tells_when_the_air_conditioner_does_not_start(hass
     assert [push["title"] for push in pushes] == ["Heat guard failed"]
 
 
-async def test_the_drying_limit_can_be_switched_off(hass, radio, freezer, pushes):  # noqa: F811
+async def test_the_drying_limit_can_be_switched_off(hass, radio, freezer, pushes):
     devices(hass)
     hass.states.async_set(AC, "off", {"hvac_modes": ["off", "cool", "dry"], "min_temp": 16, "max_temp": 30})
     freezer.move_to(NOW)
@@ -599,7 +598,7 @@ async def test_the_night_cascade_moves_nothing_without_a_live_sensor_or_when_swi
 # Heating lock
 
 
-async def test_a_dead_room_sensor_in_a_locked_room_is_a_fault_because_frost_goes_unseen(hass, radio, pushes, freezer):  # noqa: F811
+async def test_a_dead_room_sensor_in_a_locked_room_is_a_fault_because_frost_goes_unseen(hass, radio, pushes, freezer):
     await lock_setup(hass)
     hass.states.async_set(SENSOR, "unavailable")
     await _later(hass, freezer, 16)

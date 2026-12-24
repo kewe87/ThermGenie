@@ -3,7 +3,7 @@
 import pytest
 
 from custom_components.thermgenie.cascade import CascadeSettings, decide, scenario
-from custom_components.thermgenie.comfort import comfort, dew_point, humidex
+from custom_components.thermgenie.comfort import dew_point, humidex
 from custom_components.thermgenie.learning import Learner, PhaseTracker, flow_bucket
 
 S = CascadeSettings()

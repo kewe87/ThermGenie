@@ -1,19 +1,16 @@
 """Tests of the humidity values, routines, cascade, learning and heating lock in the running thermostat."""
 
-from pytest_homeassistant_custom_component.common import async_mock_service
-from homeassistant.helpers import entity_registry as er
-from homeassistant.exceptions import ServiceValidationError
-from homeassistant.components.climate import HVACMode
-from custom_components.thermgenie.messages import say
-from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from datetime import UTC, datetime, timedelta
 
+from homeassistant.components.climate import HVACMode
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed, async_mock_service
 
-from custom_components.thermgenie.climate import ThermGenieClimate
 from custom_components.thermgenie.const import DOMAIN
+from custom_components.thermgenie.messages import say
 
 from .test_climate import AC, ENTITY, KU, OUTDOOR, SENSOR, WINDOW, WZ, devices, radio, service, setup  # noqa: F401
 
@@ -25,8 +22,8 @@ PERSON = "person.bewohner"
 SLEEP = "binary_sensor.schlaf"
 FOCUS = "binary_sensor.fokus"
 FAN = "fan.nacht"
-NOW = datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
-LOCAL_NOON = datetime(2026, 7, 1, 19, 0, tzinfo=timezone.utc)  # the test clock runs on US/Pacific
+NOW = datetime(2026, 7, 1, 12, 0, tzinfo=UTC)
+LOCAL_NOON = datetime(2026, 7, 1, 19, 0, tzinfo=UTC)  # the test clock runs on US/Pacific
 
 
 @pytest.fixture
@@ -438,7 +435,7 @@ CASCADE = {
 
 async def test_cascade_drives_the_fan_and_steps_the_cooler_every_quarter(hass, radio, freezer):
     devices(hass)
-    freezer.move_to(datetime(2026, 7, 1, 23, 10, 30, tzinfo=timezone.utc))
+    freezer.move_to(datetime(2026, 7, 1, 23, 10, 30, tzinfo=UTC))
     cascade_entities(hass)
     seen = fans(hass)
     await setup(hass, **CASCADE, kp_cool=0.0, ki_cool=0.0)
@@ -449,7 +446,7 @@ async def test_cascade_drives_the_fan_and_steps_the_cooler_every_quarter(hass, r
     assert isinstance(seen[-1][1]["percentage"], int)
     assert hass.states.get(ENTITY).attributes["temperature"] == 24.5  # not on a quarter
     hass.states.async_set(FAN, "on", {"percentage": 60})
-    freezer.move_to(datetime(2026, 7, 1, 23, 15, 0, tzinfo=timezone.utc))
+    freezer.move_to(datetime(2026, 7, 1, 23, 15, 0, tzinfo=UTC))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY).attributes["temperature"] == 24.0
@@ -457,7 +454,7 @@ async def test_cascade_drives_the_fan_and_steps_the_cooler_every_quarter(hass, r
 
 async def test_cascade_morning_in_winter_leaves_the_heating_alone(hass, radio, freezer):
     devices(hass)
-    freezer.move_to(datetime(2026, 1, 10, 0, 0, tzinfo=timezone.utc))
+    freezer.move_to(datetime(2026, 1, 10, 0, 0, tzinfo=UTC))
     cascade_entities(hass)
     seen = fans(hass)
     await setup(hass, **CASCADE)
@@ -473,7 +470,7 @@ async def test_cascade_morning_in_winter_leaves_the_heating_alone(hass, radio, f
 
 async def test_cascade_morning_in_summer_hands_back_the_room(hass, radio, freezer):
     devices(hass)
-    freezer.move_to(datetime(2026, 7, 1, 0, 0, tzinfo=timezone.utc))
+    freezer.move_to(datetime(2026, 7, 1, 0, 0, tzinfo=UTC))
     cascade_entities(hass)
     seen = fans(hass)
     await setup(hass, **CASCADE, kp_cool=0.0, ki_cool=0.0)

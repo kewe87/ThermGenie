@@ -10,9 +10,9 @@ from homeassistant.core import Event, EventStateChangedData, callback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
+from .const import CONF_LOCK, CONF_LOCK_FROST_OFF, CONF_LOCK_FROST_ON, CONF_LOCK_WAIT, CONF_VALVES
 from .messages import say
 from .valves import valve_position
-from .const import CONF_LOCK, CONF_LOCK_FROST_OFF, CONF_LOCK_FROST_ON, CONF_LOCK_WAIT, CONF_VALVES
 
 if TYPE_CHECKING:
     from .climate import ThermGenieClimate

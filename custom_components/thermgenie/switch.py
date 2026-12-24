@@ -12,7 +12,6 @@ from .const import DEFAULTS
 from .entity import SettingEntity, ThermostatEntity
 from .settings import ROUTINES, SWITCHES
 
-
 # Push only: nothing is polled, and the actions decide for themselves when a device is written.
 PARALLEL_UPDATES = 0
 

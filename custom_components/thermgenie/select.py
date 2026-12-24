@@ -9,7 +9,6 @@ from .const import DEFAULTS
 from .entity import SettingEntity
 from .settings import SELECTS
 
-
 # Push only: nothing is polled, and the actions decide for themselves when a device is written.
 PARALLEL_UPDATES = 0
 

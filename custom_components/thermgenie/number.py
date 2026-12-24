@@ -11,7 +11,6 @@ from .const import CONF_HEATERS, CONF_KD, CONF_KD_HEATERS, CONF_LOCK, CONF_OFFSE
 from .entity import SettingEntity
 from .settings import HEATER_KD, HEATER_OFFSET, NUMBERS, ORDERED, Setting
 
-
 # Push only: nothing is polled, and the actions decide for themselves when a device is written.
 PARALLEL_UPDATES = 0
 

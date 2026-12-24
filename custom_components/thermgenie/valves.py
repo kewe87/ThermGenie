@@ -5,7 +5,6 @@ from math import isfinite
 from typing import TYPE_CHECKING
 
 from homeassistant.components.climate import HVACAction, HVACMode
-
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -13,7 +12,7 @@ from .const import CONF_VALVE_LIMIT, CONF_VALVE_WAIT, CONF_VALVES, CONF_WASTE_HE
 from .messages import say
 
 if TYPE_CHECKING:
-    from .climate import ThermGenieClimate, Device
+    from .climate import Device, ThermGenieClimate
 
 ROOM_WINDOW = timedelta(minutes=45)  # nothing heated for this long, and this is how far back the rise is measured
 ROOM_LATE = timedelta(minutes=20)  # still rising in the last part: after-heat has flattened by then

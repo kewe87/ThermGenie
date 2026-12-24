@@ -1,7 +1,7 @@
 """The room watch finds an open valve that reports closed."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from homeassistant.components.climate import HVACAction, HVACMode
@@ -40,7 +40,7 @@ class Room:
         self.pushes.append((title, message))
 
 
-def _run(room, temps, start=datetime(2026, 11, 21, 22, 35, tzinfo=timezone.utc), humidity=None):
+def _run(room, temps, start=datetime(2026, 11, 21, 22, 35, tzinfo=UTC), humidity=None):
     watch = ValveWatch(room)
     for i, t in enumerate(temps):
         room.current_temperature = t
@@ -72,7 +72,7 @@ def test_a_shower_is_not_an_open_valve():
 def test_heating_resets_the_watch():
     room = Room()
     watch = ValveWatch(room)
-    start = datetime(2026, 11, 21, 22, 0, tzinfo=timezone.utc)
+    start = datetime(2026, 11, 21, 22, 0, tzinfo=UTC)
     for i in range(14):
         room.current_temperature = 22.0 + 0.1 * i
         room.hvac_action = HVACAction.HEATING if i == 8 else HVACAction.IDLE
@@ -100,7 +100,7 @@ def test_waste_heat_is_averaged_over_the_window():
     room = Room()
     room.conf = {"waste_heat_sensors": ["sensor.pc"]}
     watch = ValveWatch(room)
-    start = datetime(2026, 12, 17, 16, 0, tzinfo=timezone.utc)
+    start = datetime(2026, 12, 17, 16, 0, tzinfo=UTC)
     for i in range(14):
         room.current_temperature = 21.0 + 0.1 * i
         room.hass.states.values = {"sensor.pc": 400 if i == 13 else 10}  # switched on only at the very end

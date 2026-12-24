@@ -1,30 +1,30 @@
 """ThermGenie: one thermostat per room, regulated on the sensor that counts."""
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Iterable
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from .airing import AiringLearner
 from .const import CONF_HEATERS, CONF_LOCK_VALVE, CONF_VALVES, DOMAIN
+from .feel import FeelLearner
 from .learning import Learner
 from .optimizer import Optimizer
 from .services import async_setup_services
-from .feel import FeelLearner
 from .valve_control import RoomModel
 
 if TYPE_CHECKING:
@@ -74,11 +74,17 @@ class Runtime:
         # Every update that changes the entry is announced once. Counted, not compared: the options were
         # compared before, and an update that left them alone (other devices in the data) was taken for
         # one already applied, the thermostat went on with the old devices.
-        if not reload:
-            self.live_changes += 1  # before the update: the entry may announce it while it is still being saved
-        if not hass.config_entries.async_update_entry(entry, options=options) and not reload:
-            self.live_changes -= 1  # nothing changed, so nothing is announced
-        if not reload and self.climate is not None:
+        if reload:
+            hass.config_entries.async_update_entry(entry, options=options)
+            return
+        self.live_changes += 1  # before the update: the entry may announce it while it is still being saved
+        announced = False
+        try:
+            announced = hass.config_entries.async_update_entry(entry, options=options)
+        finally:
+            if not announced:
+                self.live_changes -= 1  # nothing changed, so nothing is announced
+        if self.climate is not None:
             await self.climate.async_settings_changed()
 
 
@@ -134,7 +140,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ThermGenieConfigEntry) -
         """Build one of the learners from what was kept. Damaged data must not stop the thermostat, it starts afresh."""
         try:
             return kind(data)
-        except Exception:  # noqa: BLE001
+        except Exception:
             _LOGGER.warning("%s: what %s had learned cannot be read, it starts again", entry.title, kind.__name__, exc_info=True)
             return kind(None)
 

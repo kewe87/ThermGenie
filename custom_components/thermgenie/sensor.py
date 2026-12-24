@@ -10,12 +10,11 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import ThermGenieConfigEntry
-from .const import CONF_HUMIDITY, CONF_SENSOR, CONF_VALVE_CONTROL, CONF_LEARN, CONF_SLEEP, CONF_TUNING, CONF_WAKE, DEFAULTS, TUNING_MANUAL
 from .climate import Device
+from .const import CONF_HUMIDITY, CONF_LEARN, CONF_SENSOR, CONF_SLEEP, CONF_TUNING, CONF_VALVE_CONTROL, CONF_WAKE, DEFAULTS, TUNING_MANUAL
 from .entity import ThermostatEntity
 from .optimizer import PHASES_PER_STEP
 from .settings import heating
-
 
 # Push only: nothing is polled, and the actions decide for themselves when a device is written.
 PARALLEL_UPDATES = 0

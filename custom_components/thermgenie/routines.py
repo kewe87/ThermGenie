@@ -12,8 +12,8 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.util import dt as dt_util
 
 from .cascade import CascadeSettings, decide
-from .messages import say
 from .const import (
+    CASCADE_NUMBERS,
     CONF_AIR_COMPARE,
     CONF_AIR_COOL,
     CONF_AIR_FAN,
@@ -21,7 +21,6 @@ from .const import (
     CONF_AIR_OFF,
     CONF_AIR_ON,
     CONF_AIR_PERCENT,
-    CASCADE_NUMBERS,
     CONF_APPROACH_BELOW,
     CONF_APPROACH_DIRECTION,
     CONF_APPROACH_DISTANCE,
@@ -37,11 +36,11 @@ from .const import (
     CONF_DRY_DEW_BELOW,
     CONF_DRY_HUMIDITY,
     CONF_DRY_HUMIDITY_BELOW,
+    CONF_GUARD_ABOVE,
     CONF_GUARD_BELOW,
     CONF_GUARD_DISTANCE,
     CONF_GUARD_FROM,
     CONF_GUARD_SENSOR,
-    CONF_GUARD_ABOVE,
     CONF_GUARD_UNTIL,
     CONF_PRESENCE,
     CONF_SLEEP,
@@ -54,6 +53,7 @@ from .const import (
     GUARD_OFF_SEC,
     HOLD_SEC,
 )
+from .messages import say
 
 if TYPE_CHECKING:
     from .climate import ThermGenieClimate

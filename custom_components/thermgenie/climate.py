@@ -1,13 +1,14 @@
 """The thermostat entity of ThermGenie."""
 
 import asyncio
-from functools import partial
-import inspect
-from math import isfinite
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
+import inspect
 import logging
-from typing import Any, Callable, NotRequired, TypedDict
+from math import isfinite
+from typing import Any, NotRequired, TypedDict
 
 from homeassistant.components.climate import (
     ATTR_FAN_MODE,
@@ -32,48 +33,22 @@ from homeassistant.util import dt as dt_util
 
 from . import ThermGenieConfigEntry
 from .comfort import comfort, dew_point, humidex
-from .feel import FEELINGS, REASONS, Moment, tendency
 from .const import (
-    DOMAIN,
-    ASK_ACTION,
-    REASON_ACTION,
-    COMMAND_TIMEOUT_SEC,
-    CHILD_LOCK_SUFFIX,
-    EXTERNAL_ALIVE_SEC,
-    EXTERNAL_CHANGE,
-    EXTERNAL_LOCAL,
-    EXTERNAL_REMOTE,
-    EXTERNAL_SUFFIX,
-    SAFETY_MARGIN,
     AIRING_FREE,
-    SENSOR_SELECT_SUFFIX,
-    HOLD_WAIT_SEC,
-    DEVICE_DOWN_FAULT_SEC,
-    RESEND_FAULT,
-    RESEND_SEC,
-    KNOB_FAR,
-    KNOB_WAIT_SEC,
-    CONF_TUNING,
-    TUNING_AUTOMATIC,
-    TUNING_MANUAL,
-    CONF_HEAT_SOURCE,
-    HEAT_AIR_CONDITIONER,
-    HEAT_BOTH,
-    HEAT_RADIATORS,
-    CONF_HOLD_DEVICES,
-    CONF_VALVES,
-    CONF_VALVE_CONTROL,
-    CONF_VALVE_MAX,
-    CLOSING_SUFFIX,
-    OPENING_SUFFIX,
-    CONF_COOLER,
+    ASK_ACTION,
+    CHILD_LOCK_SUFFIX,
     CLOSE_ABOVE,
     CLOSE_RELEASE,
+    CLOSING_SUFFIX,
+    COMMAND_TIMEOUT_SEC,
+    CONF_COOLER,
     CONF_DEVICE_TEMP,
     CONF_DTEMP,
     CONF_FAN_BOOST,
     CONF_FLOW,
+    CONF_HEAT_SOURCE,
     CONF_HEATERS,
+    CONF_HOLD_DEVICES,
     CONF_HUMIDITY,
     CONF_INTEGRAL_LIMIT,
     CONF_INTEGRAL_LIMIT_COOL,
@@ -84,8 +59,8 @@ from .const import (
     CONF_KI_COOL,
     CONF_KP,
     CONF_KP_COOL,
-    CONF_LOCK_FROST_OFF,
     CONF_LEARN,
+    CONF_LOCK_FROST_OFF,
     CONF_NOTIFY,
     CONF_OFFSET_MAX,
     CONF_OFFSET_MAX_COOL,
@@ -102,32 +77,58 @@ from .const import (
     CONF_SENSOR_TIMEOUT,
     CONF_TTS,
     CONF_TTS_TARGETS,
+    CONF_TUNING,
+    CONF_VALVE_CONTROL,
+    CONF_VALVE_MAX,
+    CONF_VALVES,
     CONF_WINDOW,
     CONF_WINDOW_CLOSE_DELAY,
     CONF_WINDOW_OPEN_DELAY,
     DEFAULT_PRESETS,
     DEFAULTS,
+    DEVICE_DOWN_FAULT_SEC,
+    DOMAIN,
+    EXTERNAL_ALIVE_SEC,
+    EXTERNAL_CHANGE,
+    EXTERNAL_LOCAL,
+    EXTERNAL_REMOTE,
+    EXTERNAL_SUFFIX,
     FAN_BOOST_GAP,
     FAN_QUIET_MODES,
+    HEAT_AIR_CONDITIONER,
+    HEAT_BOTH,
+    HEAT_RADIATORS,
+    HOLD_WAIT_SEC,
+    KNOB_FAR,
+    KNOB_WAIT_SEC,
+    OPENING_SUFFIX,
     OUTDOOR_HOLD_SEC,
-    SENSOR_GAP_SEC,
-    WINDOW_GAP_SEC,
-    SLOW_SENSOR_TIMEOUT_MIN,
     PRESET_BOOST,
     PRESET_COMFORT,
     PRESET_ECO,
     PRESET_FROST,
+    REASON_ACTION,
     REFERENCE_COMFORT,
     REFERENCE_HUMIDEX,
+    RESEND_FAULT,
+    RESEND_SEC,
+    SAFETY_MARGIN,
+    SENSOR_GAP_SEC,
+    SENSOR_SELECT_SUFFIX,
+    SLOW_SENSOR_TIMEOUT_MIN,
+    TUNING_AUTOMATIC,
+    TUNING_MANUAL,
+    WINDOW_GAP_SEC,
 )
+from .feel import FEELINGS, REASONS, Moment, tendency
 from .learning import PhaseTracker
 from .lock import HeatLock
 from .messages import say
 from .regulator import Regulator
 from .repairs import async_clear_issues, async_sync_issues
 from .routines import Routines
-from .valves import ValveWatch
 from .valve_control import ValvePlanner
+from .valves import ValveWatch
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -561,7 +562,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
         last = await self.async_get_last_state()
         try:
             self._restore(last)
-        except Exception:  # noqa: BLE001
+        except Exception:
             # What an older version or a damaged file left behind must not keep the thermostat from starting
             _LOGGER.exception("%s: the last state could not be read in full, the rest starts fresh. Please report this", self.entity_id)
         self._find_safety_net()
@@ -1107,7 +1108,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
             result = step()
             if inspect.isawaitable(result):
                 await result
-        except Exception:  # noqa: BLE001
+        except Exception:
             if name not in self._broken:
                 _LOGGER.exception("%s: %s failed, the rest goes on. Please report this", self.entity_id, name)
             self._broken.add(name)
@@ -1496,7 +1497,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
             if self.conf[CONF_LEARN]:
                 try:
                     factor = self.runtime.learner.factor(self._flow())
-                except Exception:  # noqa: BLE001
+                except Exception:
                     _LOGGER.debug("%s: the learned brake cannot be read", self.entity_id, exc_info=True)
             for device in self._devices:
                 await self._async_step(f"regulation of {device.entity_id}", partial(self._async_regulate_device, device, now, force, factor))

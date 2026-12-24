@@ -10,3 +10,21 @@ warn_unreachable = true
 [[tool.mypy.overrides]]
 module = ["homeassistant.*"]
 implicit_reexport = true
+
+[tool.ruff]
+target-version = "py314"
+line-length = 200
+
+[tool.ruff.lint]
+ignore = [
+    "RUF012",  # Home Assistant sets the options of an entity as class attributes
+    "UP037",  # names that only exist for the type checker stay quoted, whatever the Python version
+]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+combine-as-imports = true
+
+[tool.ruff.lint.per-file-ignores]
+# Fixtures come in by import and are asked for by name, and helpers return more than every test needs
+"tests/*" = ["F811", "RUF059"]

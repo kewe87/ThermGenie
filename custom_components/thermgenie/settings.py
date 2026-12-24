@@ -1,7 +1,8 @@
 """Which settings a thermostat offers as entities on its device page."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 from .const import (
     CASCADE_NUMBERS,
@@ -33,8 +34,8 @@ from .const import (
     CONF_GUARD_FROM,
     CONF_GUARD_SENSOR,
     CONF_GUARD_UNTIL,
-    CONF_HEATERS,
     CONF_HEAT_SOURCE,
+    CONF_HEATERS,
     CONF_HOLD_DEVICES,
     CONF_HUMIDITY,
     CONF_INTEGRAL_LIMIT,
@@ -58,11 +59,11 @@ from .const import (
     CONF_SENSOR_TIMEOUT,
     CONF_SLEEP,
     CONF_TUNING,
-    CONF_VALVES,
-    CONF_VALVE_LIMIT,
-    CONF_VALVE_WAIT,
-    CONF_VALVE_MAX,
     CONF_VALVE_CONTROL,
+    CONF_VALVE_LIMIT,
+    CONF_VALVE_MAX,
+    CONF_VALVE_WAIT,
+    CONF_VALVES,
     CONF_WAKE,
     CONF_WAKE_FALLBACK,
     CONF_WAKE_FALLBACK_ON,

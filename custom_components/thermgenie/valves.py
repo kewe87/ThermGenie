@@ -141,6 +141,8 @@ class ValveWatch:
             and steps <= ROOM_STEP
             and (not humidity or max(humidity) - min(humidity) < ROOM_HUMIDITY)
             and not self._warmed_by_devices()
+            # After airing the walls warm the room back up behind a closed valve
+            and not getattr(climate, "recovering", False)
         ):
             self._warned_peak = room
             self.stuck["room"] = round(rise, 1)

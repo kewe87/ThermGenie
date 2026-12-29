@@ -402,6 +402,47 @@ async def test_after_airing_the_room_warms_up_gently(hass, radio, freezer):
     assert hass.states.get(ENTITY).attributes["recovering"] is False
 
 
+async def test_after_a_long_airing_the_walls_are_cold_and_the_room_is_heated_at_once(hass, radio, freezer):
+    # Bath 29 Dec 19:11 to 20:46: open for 95 minutes, 22.9 down to 21.1 for a target of 23, and the
+    # valve at 15 % for the gentle way back
+    devices(hass)
+    hass.states.async_set(SENSOR, "21.0")
+    entry = await setup(hass)
+    await service(hass, "set_temperature", temperature=21.0, hvac_mode="heat")
+    for minutes, gentle in ((20, True), (95, False)):
+        hass.states.async_set(WINDOW, "on")
+        freezer.tick(timedelta(seconds=121))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        freezer.tick(timedelta(minutes=minutes))
+        hass.states.async_set(SENSOR, "19.0")
+        hass.states.async_set(WINDOW, "off")
+        await hass.async_block_till_done()
+        freezer.tick(timedelta(seconds=152))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert entry.runtime_data.climate.recovering is gentle, minutes
+        assert (entry.runtime_data.climate._control_target(dt_util.utcnow()) == 21.0) is not gentle
+
+
+async def test_the_gentle_way_back_ends_after_an_hour_and_a_half(hass, radio):
+    # Living room 29 Dec 12:55: learned to rise by 0.5 K an hour, two hours later still below the target
+    # with the valves closed
+    devices(hass)
+    hass.states.async_set(SENSOR, "19.9")
+    entry = await setup(hass)
+    await service(hass, "set_temperature", temperature=21.5, hvac_mode="heat")
+    climate = entry.runtime_data.climate
+    entry.runtime_data.airing.rate = 0.5
+    now = dt_util.utcnow()
+    climate._start_recovery(now)
+    assert climate._control_target(now + timedelta(minutes=80)) < 21.0
+    assert climate.recovering
+    assert climate._control_target(now + timedelta(minutes=91)) == 21.5
+    assert not climate.recovering
+    assert entry.runtime_data.airing.watch is None, "it did not arrive by itself: nothing to learn"
+
+
 async def test_in_wellbeing_the_target_drifting_by_half_a_degree_does_not_end_the_gentle_warm_up(hass, radio):
     # Living room 3 Dec 17:47: aired down to 19.2 for a target of 22; 6.6 minutes later an answer to the
     # feeling question raised the learned target to 22.5, the gentle way back ended and the valve opened

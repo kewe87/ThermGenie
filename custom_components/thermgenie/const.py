@@ -98,6 +98,8 @@ EXTERNAL_CHANGE = 0.3  # K, a smaller change is not worth the radio
 EXTERNAL_ALIVE_SEC = 60 * 60  # sign of life, the device goes back to its own sensor after two hours without news
 AIRING_RISE_K_PER_H = 1.0  # after airing the heating brings the room back this fast at most
 AIRING_FREE = 0.3  # a room this close to the target after airing needs no ramp
+AIRING_LONG_SEC = 30 * 60  # open for longer the walls are cold as well: nothing brings the room back but the heating
+AIRING_PATIENCE_SEC = 90 * 60  # the gentle way back takes no longer than this, however slowly the room has learned to rise
 SAFETY_MARGIN = 2.0  # K above the target the device closes on its own
 
 CONF_GUARD_SENSOR = "guard_sensor"

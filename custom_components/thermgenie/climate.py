@@ -35,6 +35,8 @@ from . import ThermGenieConfigEntry
 from .comfort import comfort, dew_point, humidex
 from .const import (
     AIRING_FREE,
+    AIRING_LONG_SEC,
+    AIRING_PATIENCE_SEC,
     ASK_ACTION,
     CHILD_LOCK_SUFFIX,
     CLOSE_ABOVE,
@@ -277,6 +279,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
             "cool": {"target": self.conf["cool_comfort"], "preset": PRESET_COMFORT},
         }
         self._window_open = False
+        self._window_since: datetime | None = None  # open since, None if closed or not known after a restart
         self._window_timer: CALLBACK_TYPE | None = None
         self._aired: tuple[datetime, float, float] | None = None  # closed at, room then, target then
         self._outdoor_blocked = False
@@ -996,6 +999,7 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
             elif wanted:
                 self._aired = None
                 self.runtime.airing.cancel()
+                self._window_since = new.last_changed
             self._window_open = wanted
             self.hass.async_create_task(self._async_regulate(force=True))
 
@@ -1034,10 +1038,16 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
 
         The air cooled much more than the walls and the furniture, which warm it again
         on their own. Chasing the target at once would open the radiators wide and their
-        afterglow would carry the room far beyond it.
+        afterglow would carry the room far beyond it. That holds for a short airing only: after
+        half an hour the walls are cold too, and a bathroom aired for 95 minutes stayed cold for
+        as long as the gentle way took.
         """
+        since, self._window_since = self._window_since, None
         room = self.real_temperature()
         target = self.active_target
+        if since is not None and (now - since).total_seconds() > AIRING_LONG_SEC:
+            self._aired = None
+            return
         if room is None or self._mode_role() != "heat" or room >= target - AIRING_FREE:
             self._aired = None
             return
@@ -1058,6 +1068,9 @@ class ThermGenieClimate(ClimateEntity, RestoreEntity):
             # In Thermal Wellbeing the target moves by itself with the hour and the weather: that is no new
             # wish, the gentle way back goes on towards it. An answer is one and ends it in async_feel.
             self._aired = (closed_at, start, target)
+        if (now - closed_at).total_seconds() > AIRING_PATIENCE_SEC:
+            self._aired = None  # long enough: the walls did not bring it back
+            return target
         if ramp >= target or (room is not None and room >= target):
             self._aired = None  # arrived: watch the afterglow and learn from it
             self.runtime.airing.arrived(now.timestamp(), target, room if room is not None else target, self._airing_wish())
